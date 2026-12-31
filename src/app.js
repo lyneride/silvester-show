@@ -6,7 +6,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const rnd = n => Math.floor(Math.random() * n), pick = a => a[rnd(a.length)];
 const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const ls = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
-const ui = { screen: 'start', tab: 'spiele', sheet: null, err: '', busy: false, draft: {}, code: '', tv: false, lastR: null, react: null, avatar: null };
+const ui = { screen: 'load', tab: 'spiele', sheet: null, err: '', busy: false, draft: {}, code: '', tv: false, lastR: null, react: null, avatar: null };
 const FACES = ['🦊', '🐸', '🦁', '🐼', '🐙', '🦄', '🐔', '🦖', '🐝', '🦥', '🐧', '🐢', '🤖', '👽', '🤠', '🥸', '👻', '🍕', '🥑', '🌵', '🧀', '🚀', '🎩', '🪩'];
 
 /* ---------- gemeinsamer Zustand ---------- */
@@ -196,14 +196,14 @@ function missionView() {
 }
 
 /* ---------- Seiten ---------- */
-const link = () => location.origin + location.pathname + '#' + ui.code;
+const link = () => location.origin + location.pathname;
 function qr() { const q = qrcode(0, 'M'); q.addData(link()); q.make(); return `<div class="qr">${q.createSvgTag({ cellSize: 4, margin: 2, scalable: true })}</div>`; }
 const logo = `<div class="logo"><span>Die große</span><b>Silvester-<br>Show</b></div>`;
 function sheet() {
   const s = ui.sheet; if (!s) return ''; let b = '';
   if (GAMES[s]) { const x = GAMES[s], few = players().length < x.min; b = `<h2>${x.n}</h2><p>${x.how}</p>${few ? `<p class="note">Dafür braucht ihr mindestens ${x.min} Leute.</p>` : btn('Für alle starten', 'start', s, 'main')}`; }
-  if (s === 'invite') b = `<h2>Freunde reinholen</h2><p>QR-Code scannen oder Link schicken. Partycode: <b>${ui.code}</b></p>${qr()}${btn('Link teilen', 'share', '', 'main')}`;
-  if (s === 'tv') b = `<h2>Auf den Fernseher</h2><p>Öffne am Laptop diese Adresse und schließ ihn an den Fernseher an:</p><p class="url">${esc(link())}-TV</p>${btn('Dieses Gerät als Fernseher nutzen', 'gotv', '', 'main')}`;
+  if (s === 'invite') b = `<h2>Freunde reinholen</h2><p>QR-Code scannen oder Link schicken. Wer sich anmeldet, ist sofort dabei.</p>${qr()}${btn('Link teilen', 'share', '', 'main')}`;
+  if (s === 'tv') b = `<h2>Auf den Fernseher</h2><p>Öffne am Laptop diese Adresse und schließ ihn an den Fernseher an:</p><p class="url">${esc(link())}#TV</p>${btn('Dieses Gerät als Fernseher nutzen', 'gotv', '', 'main')}`;
   if (s === 'reveal') b = `<h2>Alle Missionen aufdecken?</h2><p>Dann sehen alle auch die offenen Missionen. Das ist fürs Finale gedacht.</p>${btn('Ja, aufdecken', 'reveal', '', 'main')}`;
   if (s === 'caught') b = `<h2>Wer hat dich erwischt?</h2><div class="grid">${players().filter(p => p.pk !== net.pk).map(p => `<button class="pickp" data-a="caughtby" data-v="${p.pk}"><i>${esc(p.face)}</i>${esc(p.name)}</button>`).join('')}</div>`;
   if (s.startsWith('kick:')) { const p = P(s.slice(5)); b = `<h2>${esc(p.name)} entfernen?</h2><p>Zum Beispiel, wenn sich jemand doppelt angemeldet hat.</p>${btn('Entfernen', 'kick', s.slice(5), 'main')}`; }
@@ -215,10 +215,9 @@ function home() {
 const rankView = () => `<h1>Rangliste</h1><ol class="rank">${ranked().map(p => `<li>${who(p, p.pk === net.pk ? '<small>du</small>' : '')}<b>${p.pts}</b>${p.pk !== net.pk ? `<button class="x" data-a="sheet" data-v="kick:${p.pk}" aria-label="${esc(p.name)} entfernen">×</button>` : ''}</li>`).join('')}</ol><p class="note">Missionen zählen mit: geschafft 3 Punkte, jemanden erwischt 2 Punkte.</p>${btn('Abmelden', 'logout', '', 'ghost')}`;
 function page() {
   const g = G(), run = g.game !== 'home' && GAMES[g.game];
-  if (ui.screen === 'start') return `<main class="start">${logo}<div class="panel"><h2>Party beitreten</h2><input data-d="code" maxlength="9" autocapitalize="characters" autocomplete="off" placeholder="Partycode" aria-label="Partycode" value="${esc(ui.draft.code || '')}">${ui.err ? `<p class="err">${ui.err}</p>` : ''}${btn('Beitreten', 'join', '', 'main')}<hr>${btn('Neue Party starten', 'create', '', 'ghost')}</div></main>`;
   if (ui.screen === 'load') return `<main class="start">${logo}<p class="lead">Verbinde …</p></main>`;
   if (ui.screen === 'login') return `<main class="start">${logo}<div class="panel"><h2>Wer bist du?</h2><div class="faces" role="group" aria-label="Figur wählen">${FACES.map(f => `<button data-a="face" data-v="${f}" class="${ui.avatar === f ? 'on' : ''}" aria-pressed="${ui.avatar === f}">${f}</button>`).join('')}</div><input data-d="name" maxlength="14" autocomplete="off" placeholder="Dein Name" aria-label="Dein Name" value="${esc(ui.draft.name || '')}"><input data-d="pin" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Vier Ziffern ausdenken" aria-label="Vierstellige PIN ausdenken" value="${esc(ui.draft.pin || '')}"><p class="note">Mit Name und Ziffern kommst du auch auf einem anderen Handy wieder rein.</p>${ui.err ? `<p class="err">${ui.err}</p>` : ''}${btn(ui.busy ? 'Moment …' : 'Rein da!', 'login', '', 'main')}</div></main>`;
-  if (ui.tv) return `<main class="tv ${run ? run.c : ''}">${run ? `<header><b>${run.n}</b><span data-mini></span></header><section class="stage">${run.view(g)}</section>` : `<header><b>Silvester-Show</b><span data-mini></span></header><section class="lobby"><div>${logo}<p>Mitmachen: scannen oder <b>${ui.code}</b> eingeben</p>${qr()}</div><ol class="rank">${ranked().map(p => `<li>${who(p)}<b>${p.pts}</b></li>`).join('') || '<li>Noch keiner da</li>'}</ol></section>`}</main>`;
+  if (ui.tv) return `<main class="tv ${run ? run.c : ''}">${run ? `<header><b>${run.n}</b><span data-mini></span></header><section class="stage">${run.view(g)}</section>` : `<header><b>Silvester-Show</b><span data-mini></span></header><section class="lobby"><div>${logo}<p>Mitmachen: scannen oder öffnen:<br><b>${esc(link().replace('https://', '').replace(/\/$/, ''))}</b></p>${qr()}</div><ol class="rank">${ranked().map(p => `<li>${who(p)}<b>${p.pts}</b></li>`).join('') || '<li>Noch keiner da</li>'}</ol></section>`}</main>`;
   if (g.kicked.includes(net.pk)) return `<main class="start">${logo}<div class="panel"><h2>Du bist gerade raus</h2>${btn('Wieder mitspielen', 'back', '', 'main')}</div></main>`;
   const t = ui.tab, body = t === 'mission' ? missionView() : t === 'rang' ? rankView() : run ? run.view(g) : home();
   const tab = (k, l, n = '') => `<button data-a="tab" data-v="${k}" class="${t === k ? 'on' : ''}" ${t === k ? 'aria-current="page"' : ''}>${l}${n}</button>`;
@@ -268,10 +267,9 @@ setInterval(tickClock, 1000);
 let tt; function toast(m) { const e = $('#toast'); e.textContent = m; e.className = 'on'; clearTimeout(tt); tt = setTimeout(() => e.className = '', 2600); }
 
 /* ---------- Aktionen ---------- */
-const newCode = () => Array.from(crypto.getRandomValues(new Uint32Array(8)), x => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[x % 31]).join('');
-const clean = s => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const PARTY = 'ABZ483BA'; // Es gibt genau eine Party. Neuer Wert = frische Party ohne alte Punkte.
 async function enter(code, tv) {
-  ui.code = code; ui.tv = tv; ui.err = ''; ui.screen = 'load'; render(); history.replaceState(null, '', '#' + code + (tv ? '-TV' : ''));
+  ui.code = code; ui.tv = tv; ui.err = ''; ui.screen = 'load'; render(); history.replaceState(null, '', tv ? '#TV' : location.pathname + location.search);
   await openGroup(code); await net.ready;
   if (tv) { setUser(guest()); ui.screen = 'app'; ui.lastR = G().r; return render(); }
   const s = ls.get('show:' + code);
@@ -280,8 +278,6 @@ async function enter(code, tv) {
 }
 
 const A = {
-  create() { enter(newCode(), false); },
-  join() { const c = clean(ui.draft.code); if (c.length !== 8) { ui.err = 'Der Code hat acht Zeichen.'; return; } enter(c, false); },
   face(v) { ui.avatar = v; },
   async login() {
     const name = (ui.draft.name || '').trim(), pin = ui.draft.pin || ''; if (ui.busy) return;
@@ -316,18 +312,19 @@ const A = {
   reveal() { ui.sheet = null; setG(g => { g.reveal = true; }); },
   kick(v) { ui.sheet = null; setG(g => { g.kicked.push(v); }); }, back() { setG(g => { g.kicked = g.kicked.filter(x => x !== net.pk); }); },
   async share() { const d = { title: 'Silvester-Show', text: 'Komm in unsere Silvester-Show:', url: link() }; try { if (navigator.share) await navigator.share(d); else { await navigator.clipboard.writeText(d.url); toast('Link kopiert'); } } catch {} },
-  gotv() { location.hash = ui.code + '-TV'; location.reload(); }
+  gotv() { location.hash = 'TV'; location.reload(); }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled || b.dataset.a === 'flash') return; A[b.dataset.a](b.dataset.v); render(); });
 document.addEventListener('pointerdown', e => {
   if (e.target.closest('[data-a=flash]')) { e.preventDefault(); A.flash(); render(); }
   const h = e.target.closest('[data-hold]'); if (h) { holding = true; h.classList.add('open'); }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet) { ui.sheet = null; render(); } if ((e.key === ' ' || e.key === 'Enter') && e.target.matches?.('[data-hold]')) { e.preventDefault(); e.target.classList.toggle('open'); } if (e.key === 'Enter' && e.target.matches?.('.panel input')) (ui.screen === 'login' ? A.login() : A.join(), render()); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet) { ui.sheet = null; render(); } if ((e.key === ' ' || e.key === 'Enter') && e.target.matches?.('[data-hold]')) { e.preventDefault(); e.target.classList.toggle('open'); } if (e.key === 'Enter' && e.target.matches?.('.panel input')) (A.login(), render()); });
 const release = () => { if (holding) { holding = false; document.querySelectorAll('.hold.open').forEach(x => x.classList.remove('open')); render(); } };
 ['pointerup', 'pointercancel', 'blur'].forEach(t => addEventListener(t, release));
 document.addEventListener('contextmenu', e => { if (e.target.closest('[data-hold]')) e.preventDefault(); });
 document.addEventListener('input', e => { const d = e.target.dataset?.d; if (d) ui.draft[d] = e.target.value; });
-addEventListener('hashchange', () => { if (location.hash.slice(1) !== ui.code + (ui.tv ? '-TV' : '')) location.reload(); });
+const wantsTv = () => /TV$/i.test(location.hash);
+addEventListener('hashchange', () => { if (wantsTv() !== ui.tv) location.reload(); });
 window.__show = { G, players, net, ui, me };
-const [c0, tv0] = location.hash.slice(1).split('-'); if (clean(c0).length === 8) enter(clean(c0), tv0 === 'TV'); else paint();
+enter(PARTY, wantsTv());

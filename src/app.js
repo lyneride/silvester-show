@@ -26,12 +26,17 @@ const mine = () => answers()[net.pk];
 function draw(g, name, len) { let u = g.used[name] || []; if (u.length >= len) u = []; let i; do i = rnd(len); while (u.includes(i)); g.used[name] = [...u, i]; return i; }
 const add = (g, pk, n) => { g.scores[pk] = (g.scores[pk] || 0) + n; };
 const tally = (o) => { const c = {}; Object.values(o).forEach(v => c[v] = (c[v] || 0) + 1); return c; };
-// Eine Mission bringt pro halbe Stunde unentdeckt 1 Punkt.
-const runs = m => Math.max(0, (m.s === 'caught' ? m.t : G().revealAt || Date.now()) - m.a);
-const halves = m => !m.a || m.s === 'swap' ? 0 : Math.floor(runs(m) / 18e5);
+// Jede Etappe bringt 1 Punkt, die komplette Mission 5 extra.
+const goal = m => C.MISSIONEN[m.i][0], full = m => (m.c || 0) >= goal(m);
+const mPts = m => !m.p || m.s === 'swap' ? 0 : (m.c || 0) + (full(m) ? 5 : 0);
+// Doppelgänger: gleiche Mission, zur selben Zeit unterwegs.
+const same = (a, b) => a.i === b.i && a.x === b.x;
+const end = m => m.s === 'caught' ? m.t : Infinity;
+const doubles = (m, pk) => players().filter(p => p.pk !== pk && p.missions.some(y => y.p && y.s !== 'swap' && same(m, y) && y.a < end(m) && m.a < end(y)));
+const found = (m, pk) => G().reveal && m.d && doubles(m, pk).some(p => p.pk === m.d);
 function score(pk) {
   let s = G().scores[pk] || 0;
-  for (const p of players()) for (const m of p.missions || []) { if (p.pk === pk) s += halves(m); if (m.a && m.s === 'caught' && m.by === pk) s += 3; }
+  for (const p of players()) for (const m of p.missions || []) { if (p.pk === pk) s += mPts(m) + (found(m, pk) ? 5 : 0); if (m.p && m.s === 'caught' && m.by === pk) s += 3; }
   return s;
 }
 
@@ -183,21 +188,42 @@ const drv = (g, l) => ui.tv ? '' : (g.d.x === net.pk || isHost()) ? `<div class=
 const ranked = () => players().map(p => ({ ...p, pts: score(p.pk) })).sort((a, b) => b.pts - a.pts);
 
 /* ---------- Missionen ---------- */
-const mText = m => esc(C.MISSIONEN[m.i].replace('{X}', m.x ? P(m.x).name : 'jemanden'));
+const mText = m => esc(C.MISSIONEN[m.i][1].replace('{X}', m.x ? P(m.x).name : 'jemanden'));
 function drawMission(m) {
   const usedAll = everyone().flatMap(p => (p.missions || []).map(y => y.i)), own = (m.missions || []).map(y => y.i), others = players().filter(p => p.pk !== net.pk);
-  let pool = C.MISSIONEN.map((t, i) => i).filter(i => !own.includes(i) && (others.length || !C.MISSIONEN[i].includes('{X}')));
+  // Läuft jemand noch allein mit einer Mission rum, bekommst du dieselbe.
+  const open = others.flatMap(p => (p.missions || []).filter(y => y.p && y.s === 'open'));
+  const lone = open.filter(y => open.filter(z => same(y, z)).length === 1 && y.x !== net.pk && !own.includes(y.i));
+  if (lone.length) { const y = pick(lone); m.missions.push({ i: y.i, s: 'open', a: Date.now(), p: 1, ...(y.x ? { x: y.x } : {}) }); return; }
+  let pool = C.MISSIONEN.map((t, i) => i).filter(i => !own.includes(i) && (others.length || !C.MISSIONEN[i][1].includes('{X}')));
   const fresh = pool.filter(i => !usedAll.includes(i)); if (fresh.length) pool = fresh; if (!pool.length) return;
-  const i = pick(pool); m.missions.push({ i, s: 'open', a: Date.now(), ...(C.MISSIONEN[i].includes('{X}') ? { x: pick(others).pk } : {}) });
+  const i = pick(pool); m.missions.push({ i, s: 'open', a: Date.now(), p: 1, ...(C.MISSIONEN[i][1].includes('{X}') ? { x: pick(others).pk } : {}) });
 }
-const renew = () => { if (me().missions.some(x => !x.a)) setMe(m => { m.missions = []; drawMission(m); }); };
+const renew = () => { if (me().missions.some(x => !x.p)) setMe(m => { m.missions = []; drawMission(m); }); };
 function missionView() {
   const m = me(), open = m.missions.find(x => x.s === 'open'), g = G(), swaps = m.missions.filter(x => x.s === 'swap').length;
-  const log = players().flatMap(p => p.missions.filter(x => x.a && x.s !== 'swap' && (x.s !== 'open' || g.reveal)).map(x => ({ p, x }))).sort((a, b) => (b.x.t || 0) - (a.x.t || 0));
-  return `<h1>Deine Geheimmission</h1>` + (open ? hold(`<p class="mt">${mText(open)}</p>`) + `${g.reveal ? '<p class="mine">Die Missionen sind aufgedeckt. Du hast bis zum Schluss durchgehalten!</p>' : `<p class="mine">${halves(open) ? `Schon ${halves(open)} ${halves(open) === 1 ? 'Punkt' : 'Punkte'} mit dieser Mission.` : 'Läuft. Den ersten Punkt gibt’s nach einer halben Stunde.'}</p><p class="note">Zieh das den ganzen Abend nebenbei durch. Jede halbe Stunde unentdeckt bringt 1 Punkt. Wer errät, was du machst, bekommt 3 Punkte, und du ziehst eine neue Mission.</p><div class="ctl">${btn('Ich wurde erwischt', 'mcaught', '', 'main')}${swaps < 2 ? btn(`Andere Mission (noch ${2 - swaps}×)`, 'mswap', '', 'ghost') : ''}</div>`}` : `<p class="note">Du hast gerade keine offene Mission.</p>${btn('Neue Mission ziehen', 'mnew', '', 'main')}`)
-    + `<h2>Aufgedeckt</h2>` + (log.length ? `<ul class="log">${log.map(({ p, x }) => `<li>${who(p)}<p>${mText(x)}</p><small class="${x.s}">${x.s === 'caught' ? 'Erwischt von ' + esc(P(x.by).name) : 'Nie erwischt!'} · ${halves(x)} ${halves(x) === 1 ? 'Punkt' : 'Punkte'}</small></li>`).join('')}</ul>` : '<p class="note">Noch wurde keiner erwischt. Achtet auf komische Angewohnheiten.</p>')
+  const log = players().flatMap(p => p.missions.filter(x => x.p && x.s !== 'swap' && (x.s !== 'open' || g.reveal)).map(x => ({ p, x }))).sort((a, b) => (b.x.t || 0) - (a.x.t || 0));
+  return `<h1>Deine Geheimmission</h1>` + (open ? hold(`<p class="mt">${mText(open)}</p>`) + `${g.reveal ? '<p class="mine">Die Missionen sind aufgedeckt. Du wurdest nicht erwischt!</p>' : `<div class="prog"><p><b>${open.c || 0} von ${goal(open)}</b> Etappen</p><div class="steps">${Array.from({ length: goal(open) }, (_, k) => `<i class="${k < (open.c || 0) ? 'on' : ''}"></i>`).join('')}</div>${full(open) ? '<p class="mine">Mission erfüllt! Jetzt nur nicht auffliegen.</p>' : btn('Etappe geschafft', 'mstep', '', 'main')}${open.c ? '<button class="link" data-a="mback">Eine Etappe zurück</button>' : ''}</div><p class="note">Du hast den ganzen Abend Zeit. Jede Etappe bringt 1 Punkt, die komplette Mission 5 extra. Wer errät, was du vorhast, bekommt 3 Punkte, und du ziehst eine neue Mission.</p><div class="twin"><h2>Dein Doppelgänger</h2><p>Irgendwer hier hat wahrscheinlich genau dieselbe Mission. Finde bis zum Aufdecken raus, wer. Richtig getippt bringt 5 Punkte.</p>${open.d ? `<p class="mine">Dein Tipp: ${esc(P(open.d).name)}</p>` : ''}${btn(open.d ? 'Tipp ändern' : 'Tipp abgeben', 'sheet', 'twin')}</div><div class="ctl">${btn('Ich wurde erwischt', 'mcaught', '')}${swaps < 2 ? btn(`Andere Mission (noch ${2 - swaps}×)`, 'mswap', '', 'ghost') : ''}</div>`}` : `<p class="note">Du hast gerade keine offene Mission.</p>${btn('Neue Mission ziehen', 'mnew', '', 'main')}`)
+    + `<h2>Aufgedeckt</h2>` + (log.length ? `<ul class="log">${log.map(({ p, x }) => `<li>${who(p)}<p>${!g.reveal && players().some(o => o.pk !== p.pk && o.missions.some(y => y.p && y.s === 'open' && same(x, y))) ? 'Die Mission bleibt geheim: Der Doppelgänger läuft noch frei rum.' : mText(x)}</p><small class="${x.s}">${x.s === 'caught' ? 'Erwischt von ' + esc(P(x.by).name) : 'Nie erwischt!'} · ${x.c || 0} von ${goal(x)} Etappen · ${mPts(x)} ${mPts(x) === 1 ? 'Punkt' : 'Punkte'}</small>${g.reveal ? `<p class="dbl">${doubles(x, p.pk).length ? 'Doppelgänger: ' + doubles(x, p.pk).map(o => esc(o.name)).join(', ') + (x.d ? found(x, p.pk) ? '. Richtig getippt, +5!' : `. Tipp war ${esc(P(x.d).name)}.` : '. Kein Tipp abgegeben.') : 'War als Einzelagent unterwegs.'}</p>` : ''}</li>`).join('')}</ul>` : '<p class="note">Noch wurde keiner erwischt. Achtet darauf, wer etwas im Schilde führt.</p>')
     + (g.reveal ? '' : btn('Alle Missionen aufdecken', 'sheet', 'reveal', 'ghost'));
 }
+
+/* ---------- Gebetsanliegen ---------- */
+const wishOf = pk => all('b').find(x => x.pk === pk)?.v.t || '';
+const wishCard = p => `<li>${who(p)}<p>${wishOf(p.pk) ? esc(wishOf(p.pk)) : '<span class="none">Noch nichts eingetragen</span>'}</p></li>`;
+function prayView() {
+  const own = wishOf(net.pk), others = players().filter(p => p.pk !== net.pk && wishOf(p.pk));
+  return `<h1>Gebetsanliegen</h1>` + (own && !ui.editG ? `<ul class="log">${wishCard(P(net.pk))}</ul>${btn('Ändern', 'editwish', '', 'ghost')}` : `<p class="lead">Was wünschst du dir fürs neue Jahr? Wofür dürfen die anderen beten?</p>${area('g', 'Dein Anliegen', 300)}${btn('Eintragen', 'wish', '', 'main')}<p class="note">Dein Name steht dabei. Lesen kann es jeder, der auf dieser Seite angemeldet ist.</p>`)
+    + `<h2>Von den anderen</h2>` + (others.length ? `<ul class="log">${others.map(wishCard).join('')}</ul>` : '<p class="note">Noch keine Anliegen da.</p>') + btn('Kleine Gruppen bilden', 'sheet', 'pray', own ? 'main' : '');
+}
+GAMES.gebet = { n: 'Gebet', c: 'blue', hidden: true,
+  init(g) { const n = g.d.n || 3, p = shuffle(players().map(x => x.pk)), k = Math.max(1, Math.floor(p.length / n)); g.phase = 'groups'; g.d = { n, gr: Array.from({ length: k }, (_, i) => p.filter((_, j) => j % k === i)) }; },
+  view(g) {
+    const list = a => `<ul class="log">${a.map(x => wishCard(P(x))).join('')}</ul>`;
+    if (ui.tv) return `<div class="groups">${g.d.gr.map((a, i) => `<div><h2>Gruppe ${i + 1}</h2>${list(a)}</div>`).join('')}</div>`;
+    const i = g.d.gr.findIndex(a => a.includes(net.pk));
+    return (i < 0 ? '<h2 class="big">Such dir eine Gruppe aus</h2>' + g.d.gr.map((a, k) => `<h2>Gruppe ${k + 1}</h2>${list(a)}`).join('') : `<p class="tag">Gruppe ${i + 1}</p><h2 class="big">Deine Gruppe</h2>${list(g.d.gr[i])}`) + ctl(btn('Neu mischen', 'next', '', 'main'), btn('Beenden', 'home', '', 'ghost'));
+  } };
 
 /* ---------- Seiten ---------- */
 const link = () => location.origin + location.pathname;
@@ -210,22 +236,24 @@ function sheet() {
   if (s === 'tv') b = `<h2>Auf den Fernseher</h2><p>Öffne am Laptop diese Adresse und schließ ihn an den Fernseher an:</p><p class="url">${esc(link())}#TV</p>${btn('Dieses Gerät als Fernseher nutzen', 'gotv', '', 'main')}`;
   if (s === 'reveal') b = `<h2>Alle Missionen aufdecken?</h2><p>Dann sehen alle, wer was gemacht hat, und es gibt keine weiteren Missionspunkte. Das ist fürs Finale gedacht.</p>${btn('Ja, aufdecken', 'reveal', '', 'main')}`;
   if (s === 'caught') b = `<h2>Wer hat dich erwischt?</h2><div class="grid">${players().filter(p => p.pk !== net.pk).map(p => `<button class="pickp" data-a="caughtby" data-v="${p.pk}"><i>${esc(p.face)}</i>${esc(p.name)}</button>`).join('')}</div>`;
+  if (s === 'twin') b = `<h2>Wer hat dieselbe Mission?</h2><p>Ob dein Tipp stimmt, erfährst du erst beim Aufdecken.</p><div class="grid">${players().filter(p => p.pk !== net.pk).map(p => `<button class="pickp" data-a="twin" data-v="${p.pk}"><i>${esc(p.face)}</i>${esc(p.name)}</button>`).join('')}</div>`;
+  if (s === 'pray') b = `<h2>Kleine Gruppen bilden</h2><p>Alle werden zufällig aufgeteilt. Jeder sieht auf dem Handy seine Gruppe mit den Anliegen, der Fernseher zeigt alle Gruppen.</p>${[2, 3, 4].map(n => btn(`${n}er-Gruppen`, 'pray', n, 'main')).join('')}`;
   if (s.startsWith('kick:')) { const p = P(s.slice(5)); b = `<h2>${esc(p.name)} entfernen?</h2><p>Zum Beispiel, wenn sich jemand doppelt angemeldet hat.</p>${btn('Entfernen', 'kick', s.slice(5), 'main')}`; }
   return `<div class="back" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true">${b}${btn('Schließen', 'close', '', 'ghost')}</div>`;
 }
 function home() {
-  return `<h1>Was spielen wir?</h1><div class="cards">${Object.entries(GAMES).map(([k, x]) => `<button class="card ${x.c}" data-a="sheet" data-v="${k}"><b>${x.n}</b><span>${x.s}</span></button>`).join('')}</div><div class="ctl">${btn('Freunde reinholen', 'sheet', 'invite')}${btn('Auf den Fernseher', 'sheet', 'tv')}</div>`;
+  return `<h1>Was spielen wir?</h1><div class="cards">${Object.entries(GAMES).filter(([, x]) => !x.hidden).map(([k, x]) => `<button class="card ${x.c}" data-a="sheet" data-v="${k}"><b>${x.n}</b><span>${x.s}</span></button>`).join('')}</div><div class="ctl">${btn('Freunde reinholen', 'sheet', 'invite')}${btn('Auf den Fernseher', 'sheet', 'tv')}</div>`;
 }
-const rankView = () => `<h1>Rangliste</h1><ol class="rank">${ranked().map(p => `<li>${who(p, p.pk === net.pk ? '<small>du</small>' : '')}<b>${p.pts}</b>${p.pk !== net.pk ? `<button class="x" data-a="sheet" data-v="kick:${p.pk}" aria-label="${esc(p.name)} entfernen">×</button>` : ''}</li>`).join('')}</ol><p class="note">Missionen zählen mit: 1 Punkt pro halbe Stunde unentdeckt, 3 Punkte fürs Erwischen.</p>${btn('Abmelden', 'logout', '', 'ghost')}`;
+const rankView = () => `<h1>Rangliste</h1><ol class="rank">${ranked().map(p => `<li>${who(p, p.pk === net.pk ? '<small>du</small>' : '')}<b>${p.pts}</b>${p.pk !== net.pk ? `<button class="x" data-a="sheet" data-v="kick:${p.pk}" aria-label="${esc(p.name)} entfernen">×</button>` : ''}</li>`).join('')}</ol><p class="note">Missionen zählen mit: 1 Punkt pro Etappe, 5 für eine komplette Mission, 3 Punkte fürs Erwischen, 5 Punkte für den richtigen Doppelgänger.</p>${btn('Abmelden', 'logout', '', 'ghost')}`;
 function page() {
   const g = G(), run = g.game !== 'home' && GAMES[g.game];
   if (ui.screen === 'load') return `<main class="start">${logo}<p class="lead">Verbinde …</p></main>`;
   if (ui.screen === 'login') return `<main class="start">${logo}<div class="panel"><h2>Wer bist du?</h2><div class="faces" role="group" aria-label="Figur wählen">${FACES.map(f => `<button data-a="face" data-v="${f}" class="${ui.avatar === f ? 'on' : ''}" aria-pressed="${ui.avatar === f}">${f}</button>`).join('')}</div><input data-d="name" maxlength="14" autocomplete="off" placeholder="Dein Name" aria-label="Dein Name" value="${esc(ui.draft.name || '')}"><input data-d="pin" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Vier Ziffern ausdenken" aria-label="Vierstellige PIN ausdenken" value="${esc(ui.draft.pin || '')}"><p class="note">Mit Name und Ziffern kommst du auch auf einem anderen Handy wieder rein.</p>${ui.err ? `<p class="err">${ui.err}</p>` : ''}${btn(ui.busy ? 'Moment …' : 'Rein da!', 'login', '', 'main')}</div></main>`;
   if (ui.tv) return `<main class="tv ${run ? run.c : ''}">${run ? `<header><b>${run.n}</b><span data-mini></span></header><section class="stage">${run.view(g)}</section>` : `<header><b>Silvester-Show</b><span data-mini></span></header><section class="lobby"><div>${logo}<p>Mitmachen: scannen oder öffnen:<br><b>${esc(link().replace('https://', '').replace(/\/$/, ''))}</b></p>${qr()}</div><ol class="rank">${ranked().map(p => `<li>${who(p)}<b>${p.pts}</b></li>`).join('') || '<li>Noch keiner da</li>'}</ol></section>`}</main>`;
   if (g.kicked.includes(net.pk)) return `<main class="start">${logo}<div class="panel"><h2>Du bist gerade raus</h2>${btn('Wieder mitspielen', 'back', '', 'main')}</div></main>`;
-  const t = ui.tab, body = t === 'mission' ? missionView() : t === 'rang' ? rankView() : run ? run.view(g) : home();
+  const t = ui.tab, body = t === 'mission' ? missionView() : t === 'gebet' ? prayView() : t === 'rang' ? rankView() : run ? run.view(g) : home();
   const tab = (k, l, n = '') => `<button data-a="tab" data-v="${k}" class="${t === k ? 'on' : ''}" ${t === k ? 'aria-current="page"' : ''}>${l}${n}</button>`;
-  return `<header class="top"><b>${t === 'spiele' && run ? run.n : 'Silvester-Show'}</b><span class="${net.online ? '' : 'off'}">${net.online ? '<span data-mini></span>' : 'Verbinde …'}</span></header><main class="${t === 'spiele' && run ? 'stage ' + run.c : ''}">${body}</main><nav>${tab('spiele', run ? 'Läuft gerade' : 'Spiele')}${tab('mission', 'Mission')}${tab('rang', 'Rangliste')}</nav>${sheet()}`;
+  return `<header class="top"><b>${t === 'spiele' && run ? run.n : 'Silvester-Show'}</b><span class="${net.online ? '' : 'off'}">${net.online ? '<span data-mini></span>' : 'Verbinde …'}</span></header><main class="${t === 'spiele' && run ? 'stage ' + run.c : ''}">${body}</main><nav>${tab('spiele', run ? 'Läuft' : 'Spiele')}${tab('mission', 'Mission')}${tab('gebet', 'Gebet')}${tab('rang', 'Rangliste')}</nav>${sheet()}`;
 }
 
 let lastHtml = '', queued = false, holding = false;
@@ -308,11 +336,17 @@ const A = {
     if (!s) { const z = ui.react = { r, s: 'wait' }; z.t = setTimeout(() => { z.s = 'go'; paint(); requestAnimationFrame(() => z.t0 = performance.now()); }, 1500 + rnd(3500)); }
     else if (s.s === 'wait') { clearTimeout(s.t); s.s = 'done'; answer(9999); } else if (s.s === 'go') { s.s = 'done'; answer(Math.max(1, Math.round(performance.now() - (s.t0 || performance.now())))); }
   },
+  mstep() { let f; setMe(m => { const x = m.missions.find(y => y.s === 'open'); if (full(x)) return; x.c = (x.c || 0) + 1; f = full(x); }); if (f) { toast('Mission erfüllt! 5 Punkte extra.'); fireworks(2500); } },
+  mback() { setMe(m => { const x = m.missions.find(y => y.s === 'open'); x.c = Math.max(0, (x.c || 0) - 1); }); },
+  twin(v) { ui.sheet = null; setMe(m => { m.missions.find(y => y.s === 'open').d = v; }); toast('Tipp gespeichert.'); },
+  wish() { const t = (ui.draft.g || '').trim(); ui.editG = false; put('b', { t }); toast(t ? 'Dein Anliegen ist drin.' : 'Dein Anliegen ist gelöscht.'); },
+  editwish() { ui.draft.g = wishOf(net.pk); ui.editG = true; },
+  pray(n) { ui.sheet = null; setG(g => { g.game = 'gebet'; g.host = net.pk; g.r = Date.now().toString(36) + rnd(999); g.d = { n: +n }; GAMES.gebet.init(g); }); },
   mcaught() { ui.sheet = 'caught'; },
   caughtby(v) { ui.sheet = null; setMe(m => { const x = m.missions.find(y => y.s === 'open'); x.s = 'caught'; x.by = v; x.t = Date.now(); drawMission(m); }); toast('Erwischt! Neue Mission, neues Glück.'); },
   mswap() { setMe(m => { m.missions.find(y => y.s === 'open').s = 'swap'; drawMission(m); }); toast('Neue Mission liegt bereit.'); },
   mnew() { setMe(drawMission); },
-  reveal() { ui.sheet = null; setG(g => { g.reveal = true; g.revealAt = Date.now(); }); },
+  reveal() { ui.sheet = null; setG(g => { g.reveal = true; }); },
   kick(v) { ui.sheet = null; setG(g => { g.kicked.push(v); }); }, back() { setG(g => { g.kicked = g.kicked.filter(x => x !== net.pk); }); },
   async share() { const d = { title: 'Silvester-Show', text: 'Komm in unsere Silvester-Show:', url: link() }; try { if (navigator.share) await navigator.share(d); else { await navigator.clipboard.writeText(d.url); toast('Link kopiert'); } } catch {} },
   gotv() { location.hash = 'TV'; location.reload(); }

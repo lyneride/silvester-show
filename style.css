@@ -68,3 +68,6 @@ blockquote{background:var(--paper);color:var(--ink);border-radius:20px;padding:2
 .todo{margin:14px 0;font-size:17px}.actor{margin:-8px 0 12px}.thumb{font:400 34px/1.1 Bagel;background:var(--yellow);color:var(--ink);border-radius:18px;padding:24px 16px;text-align:center}
 .pickp span{min-width:0}.pickp small{display:block;font-weight:500}.chips{display:flex;flex-wrap:wrap;gap:10px 18px}.gone{opacity:.55}.re{font-style:normal;font-size:52px;line-height:1}.rolei{border-top:2px solid #1b184022;padding-top:12px}.rolei b{font-size:19px}
 .ctl+.btn,.reveal+.log{margin-top:14px}
+.mute{background:var(--yellow);color:var(--ink);border-radius:14px;padding:12px 16px;font-weight:700;margin:14px 0}
+.champ{background:var(--yellow);color:var(--ink);border-radius:26px;padding:34px 20px;text-align:center;display:grid;gap:8px;justify-items:center;margin:0 0 20px;animation:pop .4s cubic-bezier(.2,1.4,.4,1)}.champ p{font-weight:700;font-size:18px}.champ i{font-style:normal;font-size:88px;line-height:1.1}.champ b{font:400 clamp(38px,12vw,64px)/1 Bagel;overflow-wrap:anywhere}.yellow .champ{background:var(--paper)}
+.rank.plain li::before{content:none}.plain .x{margin-left:auto}.lobby h2{margin-top:0;font-size:1.3em}

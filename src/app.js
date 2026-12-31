@@ -1,12 +1,13 @@
 import qrcode from 'qrcode-generator';
 import { net, openGroup, deriveUser, setUser, guest, put, all, store } from './net.js';
 import * as C from './content.js';
+import * as W from './wolf.js';
 const $ = s => document.querySelector(s), app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rnd = n => Math.floor(Math.random() * n), pick = a => a[rnd(a.length)];
 const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const ls = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
-const ui = { screen: 'load', tab: 'spiele', sheet: null, err: '', busy: false, draft: {}, code: '', tv: false, lastR: null, avatar: null };
+const ui = { screen: 'load', tab: 'spiele', sheet: null, err: '', busy: false, draft: {}, code: '', tv: false, lastR: null, avatar: null, sel: [], hist: [], cast: false };
 const FACES = ['🦊', '🐸', '🦁', '🐼', '🐙', '🦄', '🐔', '🦖', '🐝', '🦥', '🐧', '🐢', '🤖', '👽', '🤠', '🥸', '👻', '🍕', '🥑', '🌵', '🧀', '🚀', '🎩', '🪩'];
 
 /* ---------- gemeinsamer Zustand ---------- */
@@ -72,9 +73,95 @@ function folie(f) {
   return `<div class="slide"><h3>${f.t}</h3>${b}</div>`;
 }
 
+/* ---------- Wolf im Schafspelz ---------- */
+const R = W.ROLLEN, nm = p => esc(P(p).name), names = a => a.map(nm).join(' und ');
+const holder = (d, r) => W.alive(d).filter(p => d.role[p] === r);
+// Anleitung für den Erzähler: say = laut vorlesen, todo = nur für ihn, n = Anzahl Personen antippen
+const STEP = {
+  schlaf: d => ({ t: d.round === 1 ? 'Die erste Nacht' : `Nacht ${d.round}`, say: 'Es wird Nacht in Bethanien. Die ganze Herde schläft ein. Alle schließen die Augen.', todo: 'Warte, bis wirklich alle die Augen zuhaben.' }),
+  jonathan: d => ({ t: 'Jonathan', role: 'jonathan', say: 'Jonathan, wach auf. Zeig mir zwei Leute, die einen Bund der Freundschaft schließen.', todo: 'Tipp die beiden an, auf die er zeigt. Er darf auch sich selbst nehmen. Jonathan ist nur heute Nacht dran.', n: 2, from: W.alive(d), end: 'Jonathan, schließ die Augen.' }),
+  bund: d => ({ t: 'Die Bundesfreunde', say: 'Ich gehe jetzt herum und tippe die beiden Bundesfreunde an. Öffnet kurz die Augen, schaut euch an, und schlaft wieder ein.', todo: `Tipp ${names(d.pair)} auf die Schulter. Auch das kommt nur in der ersten Nacht.` }),
+  nathan: d => ({ t: 'Prophet Nathan', role: 'nathan', say: 'Nathan, wach auf. Von wem willst du die Wahrheit wissen?', todo: 'Tipp die Person an, auf die er zeigt.', n: 1, from: W.alive(d).filter(p => d.role[p] !== 'nathan') }),
+  nathan2: d => ({ t: 'Nathans Antwort', role: 'nathan', big: d.role[d.look] === 'wolf' ? '👎 Daumen runter' : '👍 Daumen hoch', todo: `Zeig Nathan stumm den Daumen. ${nm(d.look)} ist ${d.role[d.look] === 'wolf' ? 'ein Wolf' : 'kein Wolf'}.`, say: 'Nathan, schließ die Augen.' }),
+  samariter: d => ({ t: 'Barmherziger Samariter', role: 'samariter', say: 'Samariter, wach auf. Wen willst du heute Nacht beschützen?', todo: 'Tipp die Person an. Er darf sich selbst schützen.' + (d.last ? ` ${nm(d.last)} geht nicht, das war letzte Nacht.` : ''), n: 1, from: W.alive(d).filter(p => p !== d.last), end: 'Samariter, schließ die Augen.' }),
+  wolf: d => ({ t: 'Die Wölfe', role: 'wolf', say: (d.round === 1 ? 'Wölfe im Schafspelz, wacht auf und erkennt euch.' : 'Wölfe im Schafspelz, wacht auf.') + ' Wen wollt ihr heute Nacht reißen?', todo: 'Tipp die Person an, auf die sie sich einigen.' + (holder(d, 'zachaeus').length ? ' Zachäus darf jetzt heimlich blinzeln. Lass dir nichts anmerken.' : ''), n: 1, from: W.alive(d).filter(p => d.role[p] !== 'wolf'), end: 'Wölfe, schließt die Augen.' }),
+  eliaHeal: d => ({ t: 'Elia: Auferwecken', role: 'elia', say: 'Elia, wach auf. Diese Person wurde gerissen. Willst du sie auferwecken?', todo: `Zeig stumm auf ${nm(d.bite)}. Diese Kraft hat er nur einmal im ganzen Spiel.`, yes: 'Ja, auferwecken', no: 'Nein', end: d.usedFire ? 'Elia, schließ die Augen.' : '' }),
+  eliaFire: d => ({ t: 'Elia: Feuer vom Himmel', role: 'elia', say: (d.steps.includes('eliaHeal') ? '' : 'Elia, wach auf. ') + 'Willst du Feuer vom Himmel fallen lassen? Dann zeig auf eine Person.', todo: 'Will er nicht, geh einfach ohne Auswahl weiter. Diese Kraft hat er nur einmal im ganzen Spiel.', n: 1, opt: 'Kein Feuer', from: W.alive(d).filter(p => d.role[p] !== 'elia'), end: 'Elia, schließ die Augen.' })
+};
+const roleSheet = id => { const x = R[id]; return `<h2>${x.e} ${x.n}</h2><p><b>${x.k}</b></p><p>${x.t}</p><p>${x.z}</p><p class="note">${x.b}</p>`; };
+const selGrid = (list, d, showRole) => `<div class="grid">${list.map(p => `<button class="pickp ${ui.sel.includes(p) ? 'on' : ''}" data-a="wpick" data-v="${p}" aria-pressed="${ui.sel.includes(p)}"><i>${esc(P(p).face)}</i><span>${nm(p)}${showRole ? `<small>${R[d.role[p]].n}</small>` : ''}</span></button>`).join('')}</div>`;
+const say = t => t ? `<div class="say"><span>Laut vorlesen</span><p>„${t}“</p></div>` : '';
+const abort = '<button class="link" data-a="sheet" data-v="abort">Spiel abbrechen</button>';
+const backB = () => ui.hist.length ? btn('Einen Schritt zurück', 'wback', '', 'ghost') : '';
+const fellText = d => d.fell.map(p => `<li>${who(P(p))}<p>war ${R[d.role[p]].n}</p></li>`).join('');
+const wolfPublic = (g, d) => {
+  const a = W.alive(d);
+  const top = g.phase === 'night' ? `<p class="tag">Nacht ${d.round}</p><h2 class="big">Die Herde schläft</h2>${ui.tv ? '' : '<p class="lead">Augen zu, Handy umgedreht hinlegen.</p>'}`
+    : g.phase === 'dawn' ? `<h2 class="big">${d.fell.length ? 'Am Morgen fehlt jemand' : 'Am Morgen sind alle da'}</h2><ul class="log">${fellText(d)}</ul>`
+    : g.phase === 'vote' ? '<h2 class="big">Wer ist ein Wolf?</h2><p class="lead">Diskutiert und zeigt auf drei gleichzeitig auf eine Person.</p>'
+    : `<h2 class="big">${d.fell.length ? 'Die Herde hat entschieden' : 'Heute muss keiner gehen'}</h2><ul class="log">${fellText(d)}</ul>`;
+  return top + `<h2>Noch dabei: ${a.length}</h2><div class="chips">${a.map(p => who(P(p))).join('')}</div>` + (d.out.length ? `<h2>Raus</h2><div class="chips">${d.out.map(p => who(P(p), `<small>${R[d.role[p]].n}</small>`)).join('')}</div>` : '');
+};
+function narrator(g, d) {
+  if (g.phase === 'roles') return `<p class="tag">Du bist der Erzähler</p><h2 class="big">Alle schauen ihre Rolle an</h2><p class="lead">Warte, bis alle bereit sind. Dann sollen die Handys umgedreht auf den Tisch.</p>${waiting(Object.keys(d.role))}<div class="ctl">${btn('Erste Nacht beginnen', 'wnext', '', 'main')}${abort}</div>` + castList(d);
+  let h = '', c = '';
+  if (g.phase === 'night') {
+    const s = STEP[d.steps[d.st]](d), need = s.n && ui.sel.length !== s.n;
+    h = `<p class="tag">Nacht ${d.round} · Schritt ${d.st + 1} von ${d.steps.length}</p><h2 class="big">${s.t}</h2>${s.role ? `<p class="actor">Wach: <b>${names(holder(d, s.role))}</b></p>` : ''}${s.big ? `<div class="thumb">${s.big}</div>` : ''}${say(s.say)}<p class="todo">${s.todo}</p>${s.n ? selGrid(s.from, d) : ''}${s.end ? say(s.end) : ''}`;
+    c = s.yes ? btn(s.yes, 'wnext', 'ja', 'main') + btn(s.no, 'wnext', 'nein') : `<button class="btn main" data-a="wnext" ${need && !(s.opt && !ui.sel.length) ? 'disabled' : ''}>${s.opt && !ui.sel.length ? s.opt : 'Weiter'}</button>`;
+  } else if (d.simson) {
+    h = `<h2 class="big">Simson reißt jemanden mit</h2>${say(`${nm(d.fell.find(p => d.role[p] === 'simson'))} war Simson. Simson, wen reißt du mit dir?`)}<p class="todo">Tipp die Person an, die er wählt.</p>${selGrid(W.alive(d), d)}`;
+    c = `<button class="btn main" data-a="wnext" ${ui.sel.length !== 1 ? 'disabled' : ''}>Weiter</button>`;
+  } else if (g.phase === 'dawn') {
+    h = `<h2 class="big">Der Morgen</h2>${say('Die Sonne geht auf über Bethanien. Alle öffnen die Augen. ' + (d.fell.length ? d.fell.map(p => `${nm(p)} ist nicht mehr da. ${nm(p)} war ${R[d.role[p]].n}.`).join(' ') : 'Und welch ein Wunder: Niemand fehlt!'))}<p class="todo">Wer raus ist, schaut ab jetzt nur noch zu und verrät nichts.</p>`;
+    c = btn('Zur Diskussion', 'wnext', '', 'main');
+  } else if (g.phase === 'vote') {
+    h = `<h2 class="big">Die Abstimmung</h2>${say('Diskutiert, wer ein Wolf ist. Auf drei zeigen alle gleichzeitig auf eine Person.')}<p class="todo">Tipp die Person mit den meisten Stimmen an. Bei Gleichstand geht keiner.${holder(d, 'salomo').length ? ` Außer ${names(holder(d, 'salomo'))} hat für eine der beiden gestimmt: Salomos Seite gewinnt.` : ''}</p>${selGrid(W.alive(d), d)}`;
+    c = `<button class="btn main" data-a="wnext">${ui.sel.length ? 'Diese Person muss gehen' : 'Keiner muss gehen'}</button>`;
+  } else {
+    h = `<h2 class="big">Die Entscheidung</h2>${say(d.fell.length ? d.fell.map(p => `${nm(p)} muss gehen. ${nm(p)} war ${R[d.role[p]].n}.`).join(' ') : 'Heute muss niemand die Herde verlassen.')}`;
+    c = btn('Nächste Nacht', 'wnext', '', 'main');
+  }
+  return h + `<div class="ctl">${c}${backB()}${abort}</div>` + castList(d);
+}
+const castList = d => `<button class="link" data-a="wcast">${ui.cast ? 'Rollen verstecken' : 'Wer ist was? (nur für dich)'}</button>` + (ui.cast ? `<ul class="log cast">${Object.keys(d.role).map(p => `<li class="${d.out.includes(p) ? 'gone' : ''}">${who(P(p))}<p>${R[d.role[p]].e} ${R[d.role[p]].n}${d.out.includes(p) ? ', raus' : ''}${d.pair?.includes(p) ? ', Bundesfreund' : ''}</p></li>`).join('')}</ul>` : '');
+const WIN = { herde: ['Die Herde ist gerettet!', 'Alle Wölfe sind entlarvt. 2 Punkte für jedes Mitglied der Herde.'], wolf: ['Die Wölfe haben gewonnen!', 'Der Schafspelz hat gehalten. 4 Punkte für jeden Wolf.'], bund: ['Der Bund hat gesiegt!', 'Zwei ungleiche Freunde haben alle überlebt. 5 Punkte für beide.'], keiner: ['Keiner ist übrig!', 'Diese Runde gewinnt niemand.'] };
+const wolfGame = { n: 'Wolf im Schafspelz', c: 'dark', wide: true, min: 3, s: 'Werwolf mit biblischen Figuren. Handys weg, Augen zu!',
+  how: 'Unter der Herde sind Wölfe versteckt. Nachts reißen sie jemanden, tagsüber diskutiert ihr und stimmt ab, wer gehen muss. Fast jeder hat eine besondere Rolle. Der Erzähler bekommt auf seinem Handy Schritt für Schritt angezeigt, was er sagen muss. Die anderen brauchen ihr Handy nur kurz für ihre Rolle. Richtig gut ab 7 Leuten.',
+  init(g) { g.phase = 'setup'; g.d = {}; },
+  view(g) {
+    const d = g.d;
+    if (g.phase === 'setup') return `<h2 class="big">Wer ist der Erzähler?</h2>` + (isHost() ? `<div class="grid">${players().filter(p => !bots().some(b => b.pk === p.pk)).map(p => `<button class="pickp" data-a="wstart" data-v="${p.pk}"><i>${esc(p.face)}</i>${esc(p.name)}</button>`).join('')}</div><div class="ctl">${btn('Erzähler auslosen', 'wstart', '', 'main')}${abort}</div>` : `<p class="lead">${nm(g.host)} wählt gerade aus.</p>`);
+    if (g.phase === 'end') return `<div class="reveal"><h2 class="big">${WIN[d.win][0]}</h2><p>${WIN[d.win][1]}</p></div><ul class="log">${Object.keys(d.role).map(p => `<li>${who(P(p))}<p>${R[d.role[p]].e} ${R[d.role[p]].n}</p></li>`).join('')}</ul>` + again('Neue Runde');
+    if (ui.tv) return g.phase === 'roles' ? `<h2 class="big">Schaut eure Rolle an</h2><p>${nm(g.host)} erzählt.</p>${waiting(Object.keys(d.role))}` : wolfPublic(g, d);
+    if (isHost()) return narrator(g, d);
+    const my = d.role[net.pk]; if (!my) return wolfPublic(g, d) + '<p class="note">Du bist in der nächsten Runde wieder dabei.</p>';
+    const friend = d.pair?.includes(net.pk) ? d.pair.find(p => p !== net.pk) : null, x = R[my];
+    const mates = my === 'wolf' ? Object.keys(d.role).filter(p => p !== net.pk && d.role[p] === 'wolf') : [];
+    const card = hold(`<i class="re">${x.e}</i><b>${x.n}</b><p>${x.k}</p>${mates.length ? `<p>Mit dir im Rudel: ${names(mates)}</p>` : ''}${friend ? `<p>Dein Bundesfreund: ${nm(friend)}</p>` : ''}`, 'Gedrückt halten für deine Rolle') + `<div class="ctl">${btn('Meine Rolle erklären', 'sheet', 'myrole')}${btn('Alle Rollen ansehen', 'sheet', 'roles', 'ghost')}</div>`;
+    if (g.phase === 'roles') return `<h2 class="big">Deine geheime Rolle</h2>${card}${mine() ? '<p class="mine">Bereit! Handy umgedreht auf den Tisch.</p>' : btn('Ich kenne meine Rolle', 'ans', 'ok', 'main')}${waiting(Object.keys(d.role))}<p class="note">${nm(g.host)} erzählt.</p>`;
+    return wolfPublic(g, d) + (d.out.includes(net.pk) ? '<p class="mine">Du bist raus. Augen auf, aber nichts verraten!</p>' : `<h2>Deine Rolle</h2>${card}`);
+  } };
+function wolfNext(g, v) {
+  const d = g.d, sel = [...ui.sel];
+  if (g.phase === 'roles') { W.startNight(d); g.phase = 'night'; return; }
+  if (g.phase === 'night') {
+    const s = d.steps[d.st];
+    if (s === 'jonathan') d.pair = sel; if (s === 'nathan') d.look = sel[0]; if (s === 'samariter') d.prot = sel[0]; if (s === 'wolf') d.bite = sel[0];
+    if (s === 'eliaHeal' && v === 'ja') d.heal = d.usedHeal = true; if (s === 'eliaFire' && sel[0]) { d.fire = sel[0]; d.usedFire = true; }
+    if (d.st + 1 < d.steps.length) d.st++; else { W.dawn(d); g.phase = 'dawn'; } return;
+  }
+  if (d.simson) { d.simson = false; W.fall(d, sel[0]); if (!W.alive(d).length) d.simson = false; return; }
+  if (g.phase === 'vote') { d.fell = []; W.fall(d, sel[0]); if (!W.alive(d).length) d.simson = false; g.phase = 'dusk'; return; }
+  const w = W.winner(d);
+  if (w) { d.win = w; g.phase = 'end'; for (const p in d.role) { const wolf = d.role[p] === 'wolf'; if (w === 'herde' && !wolf) add(g, p, 2); if (w === 'wolf' && wolf) add(g, p, 4); if (w === 'bund' && d.pair.includes(p)) add(g, p, 5); } add(g, g.host, 2); return; }
+  if (g.phase === 'dawn') g.phase = 'vote'; else { W.startNight(d); g.phase = 'night'; }
+}
+
 /* ---------- Spiele ---------- */
 const GAMES = {
-  wer: { n: 'Wer von uns …?', c: 'red', min: 3, s: 'Jahresrückblick und Prognose für 2027',
+  wolf: wolfGame,
+  wer: { n: 'Wer von uns …?', c: 'red', wide: true, min: 3, s: 'Jahresrückblick und Prognose für 2027',
     how: 'Eine Frage, alle stimmen heimlich ab. Wer mit der Mehrheit stimmt, bekommt 1 Punkt.',
     init(g) { g.phase = 'vote'; g.d = { q: draw(g, 'wer', C.WER.length) }; },
     view(g) {
@@ -116,7 +203,7 @@ const GAMES = {
       else if (g.phase === 'slides') { if (g.d.i + 1 < g.d.f.length) g.d.i++; else { g.phase = 'rate'; delete g.d.i; } }
       else if (g.phase === 'rate') { const v = Object.entries(a).filter(([k]) => k !== g.d.x).map(([, v]) => +v); const m = v.length ? v.reduce((x, y) => x + y) / v.length : 0; g.d.avg = m.toFixed(1).replace('.', ','); g.d.pts = Math.round(m / 2); add(g, g.d.x, g.d.pts); g.phase = 'res'; }
     } },
-  bluff: { n: 'Bluff-Lexikon', c: 'blue', min: 3, s: 'Erfinde die glaubwürdigste Erklärung oder wisse es wirklich',
+  bluff: { n: 'Bluff-Lexikon', c: 'blue', wide: true, min: 3, s: 'Erfinde die glaubwürdigste Erklärung oder wisse es wirklich',
     how: 'Es kommt ein echtes, aber seltsames Wort. Jeder erfindet eine Bedeutung. Dann sucht ihr die echte: 2 Punkte. Für jeden, der auf deinen Text reinfällt, bekommst du 1 Punkt. Kennst du das Wort wirklich und schreibst die richtige Bedeutung, gibt es sogar 3 Punkte. Wer dann deinen Text statt des Originals antippt, bekommt nichts.',
     init(g) { g.phase = 'write'; g.d = { q: draw(g, 'bluff', C.BLUFF.length) }; },
     view(g) {
@@ -169,7 +256,7 @@ const GAMES = {
       return h + `<div class="reveal"><strong class="mid">${g.d.ok ? 'Bestanden!' : 'Durchgefallen!'}</strong><p>${g.d.ok ? '3 Punkte.' : 'Keine Punkte, aber Respekt.'}</p></div>` + again('Nochmal drehen');
     },
     step(g, a) { const v = Object.entries(a).filter(([k]) => k !== g.d.x).map(([, v]) => +v); g.d.ok = v.length > 0 && v.reduce((x, y) => x + y, 0) * 2 >= v.length; if (g.d.ok) add(g, g.d.x, 3); g.phase = 'res'; } },
-  finale: { n: 'Mitternacht', c: 'pink', min: 1, s: 'Countdown, Siegerehrung, Feuerwerk',
+  finale: { n: 'Mitternacht', c: 'pink', wide: true, min: 1, s: 'Countdown, Siegerehrung, Feuerwerk',
     how: 'Startet am besten kurz vor zwölf: alle Handys zählen gemeinsam runter. Danach kommt die Siegerehrung.',
     init(g) { g.phase = 'count'; g.d = {}; },
     view(g) {
@@ -226,6 +313,9 @@ const logo = `<div class="logo"><span>Die große</span><b>Silvester-<br>Show</b>
 function sheet() {
   const s = ui.sheet; if (!s) return ''; let b = '';
   if (GAMES[s]) { const x = GAMES[s], few = players().length < x.min; b = `<h2>${x.n}</h2><p>${x.how}</p>${few ? `<p class="note">Dafür braucht ihr mindestens ${x.min} Leute.</p>` : btn('Für alle starten', 'start', s, 'main')}`; }
+  if (s === 'abort') b = `<h2>Spiel wirklich abbrechen?</h2><p>Die Runde ist dann für alle vorbei.</p>${btn('Ja, abbrechen', 'home', '', 'main')}`;
+  if (s === 'myrole') { const id = G().d.role?.[net.pk]; b = id ? roleSheet(id) + '<p class="note">Pass auf, dass keiner mitliest.</p>' : ''; }
+  if (s === 'roles') { const inGame = [...new Set(Object.values(G().d.role || {}))]; b = `<h2>Alle Rollen in dieser Runde</h2>${Object.keys(R).filter(x => inGame.includes(x)).map(x => `<div class="rolei"><b>${R[x].e} ${R[x].n}</b><p>${R[x].t}</p></div>`).join('')}`; }
   if (s === 'how' && GAMES[G().game]) b = `<h2>${GAMES[G().game].n}</h2><p>${GAMES[G().game].how}</p>`;
   if (s === 'invite') b = `<h2>Freunde reinholen</h2><p>QR-Code scannen oder Link schicken. Wer sich anmeldet, ist sofort dabei.</p>${qr()}${btn('Link teilen', 'share', '', 'main')}`;
   if (s === 'tv') b = `<h2>Auf den Fernseher</h2><p>Öffne am Laptop diese Adresse und schließ ihn an den Fernseher an:</p><p class="url">${esc(link())}#TV</p>${btn('Dieses Gerät als Fernseher nutzen', 'gotv', '', 'main')}`;
@@ -238,7 +328,7 @@ function sheet() {
   return `<div class="back" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true">${b}${btn('Schließen', 'close', '', 'ghost')}</div>`;
 }
 function home() {
-  return `<h1>Was spielen wir?</h1><div class="cards">${Object.entries(GAMES).filter(([, x]) => !x.hidden).map(([k, x]) => `<button class="card ${x.c}" data-a="sheet" data-v="${k}"><b>${x.n}</b><span>${x.s}</span></button>`).join('')}</div><div class="ctl">${btn('Freunde reinholen', 'sheet', 'invite')}${btn('Auf den Fernseher', 'sheet', 'tv')}</div>`;
+  return `<h1>Was spielen wir?</h1><div class="cards">${Object.entries(GAMES).filter(([, x]) => !x.hidden).map(([k, x]) => `<button class="card ${x.c} ${x.wide ? 'wide' : ''}" data-a="sheet" data-v="${k}"><b>${x.n}</b><span>${x.s}</span></button>`).join('')}</div><div class="ctl">${btn('Freunde reinholen', 'sheet', 'invite')}${btn('Auf den Fernseher', 'sheet', 'tv')}</div>`;
 }
 const rankView = () => `<h1>Rangliste</h1><ol class="rank">${ranked().map(p => `<li>${who(p, p.pk === net.pk ? '<small>du</small>' : '')}<b>${p.pts}</b>${p.pk !== net.pk ? `<button class="x" data-a="sheet" data-v="kick:${p.pk}" aria-label="${esc(p.name)} entfernen">×</button>` : ''}</li>`).join('')}</ol><p class="note">Missionen zählen mit: 1 Punkt pro Etappe, 5 für eine komplette Mission, 3 Punkte fürs Erwischen, 5 Punkte für den richtigen Doppelgänger.</p>${bots().length ? btn('Testspieler entfernen', 'sheet', 'bots') + '<br>' : ''}${btn('Abmelden', 'logout', '', 'ghost')}`;
 function page() {
@@ -258,7 +348,7 @@ function paint() {
   queued = false; runBots(G()); if (holding) return; const g = G();
   if (ui.screen === 'app' && g.r !== ui.lastR) { if (ui.lastR !== null || g.game !== 'home') { ui.tab = 'spiele'; ui.sheet = null; if (g.game !== 'home') navigator.vibrate?.(80); if (g.game === 'rad' && g.phase === 'do') startSpin(g); } ui.lastR = g.r; ui.draft.w = ui.draft.b = ''; }
   const h = page(); if (h === lastHtml) return; lastHtml = h;
-  const f = document.activeElement?.dataset?.d, pos = document.activeElement?.selectionStart, sc = document.scrollingElement.scrollTop, k = ui.screen + ui.tab + key(g);
+  const f = document.activeElement?.dataset?.d, pos = document.activeElement?.selectionStart, sc = document.scrollingElement.scrollTop, k = ui.screen + ui.tab + key(g) + (g.d.st ?? '');
   app.innerHTML = h;
   if (f) { const e = app.querySelector(`[data-d="${f}"]`); if (e) { e.value = ui.draft[f] || ''; e.focus({ preventScroll: true }); try { e.setSelectionRange(pos, pos); } catch {} } }
   document.scrollingElement.scrollTop = k === ui.view ? sc : 0; ui.view = k; tickClock(); effects(g);
@@ -302,6 +392,7 @@ const CONFESS = ['Ich habe einen ganzen Tag lang zwei verschiedene Schuhe getrag
 let botKey = '';
 function botMove(g, b) {
   const o = players().filter(p => p.pk !== b.pk), f = g.phase;
+  if (g.game === 'wolf' && f === 'roles') return 'ok';
   if (g.game === 'werwars' && f === 'write') return pick(CONFESS);
   if (g.game === 'bluff') return f === 'write' ? pick(LIES) : f === 'vote' ? String(pick(g.d.o.map((x, i) => i).filter(i => g.d.o[i].by !== b.pk))) : undefined;
   if (g.game === 'stuhl' && f === 'vote') return String(rnd(2));
@@ -355,6 +446,11 @@ const A = {
   pass() { const b = bomb; if (!b) return; setG(g => { if (g.phase !== 'tick' || g.d.x !== net.pk) return false; g.d.left = Math.max(1, b.left - (Date.now() - b.t0)); const o = players().filter(p => p.pk !== net.pk); g.d.x = pick(o).pk; }); },
   mstep() { let f; setMe(m => { const x = m.missions.find(y => y.s === 'open'); if (full(x)) return; x.c = (x.c || 0) + 1; f = full(x); }); if (f) { toast('Mission erfüllt! 5 Punkte extra.'); fireworks(2500); } },
   mback() { setMe(m => { const x = m.missions.find(y => y.s === 'open'); x.c = Math.max(0, (x.c || 0) - 1); }); },
+  wstart(v) { const real = players().filter(p => !bots().some(b => b.pk === p.pk)); ui.hist = []; ui.sel = []; ui.cast = false; setG(g => { if (g.phase !== 'setup') return false; const n = v || pick(real).pk, rest = shuffle(players().map(p => p.pk).filter(p => p !== n)), cards = W.deck(rest.length); g.host = n; g.d = { role: Object.fromEntries(rest.map((p, i) => [p, cards[i]])), out: [], fell: [], round: 0 }; g.phase = 'roles'; }); },
+  wpick(p) { const g = G(), n = g.phase === 'night' ? STEP[g.d.steps[g.d.st]](g.d).n : 1; ui.sel = ui.sel.includes(p) ? ui.sel.filter(x => x !== p) : [...ui.sel, p].slice(-n); },
+  wnext(v) { const old = G(); ui.hist.push(structuredClone({ phase: old.phase, d: old.d })); setG(g => { wolfNext(g, v); }); ui.sel = []; if (G().phase === 'end') ui.hist = []; },
+  wback() { const h = ui.hist.pop(); ui.sel = []; if (h) setG(g => { g.phase = h.phase; g.d = h.d; }); },
+  wcast() { ui.cast = !ui.cast; },
   judge(i) { setG(g => { const o = g.phase === 'res' && g.game === 'bluff' && g.d.o[i]; if (!o || !o.by) return false; o.ok = o.ok ? 0 : 1; add(g, o.by, o.ok ? 3 : -3); }); },
   endtest() { ui.sheet = null; const out = bots().map(b => b.pk); setG(g => { g.kicked = [...new Set([...g.kicked, ...out])]; g.scores = {}; g.used = {}; g.reveal = false; g.game = 'home'; g.phase = ''; g.d = {}; g.r = Date.now().toString(36); }); setMe(m => { m.missions = []; drawMission(m); }); toast('Alles auf Anfang. Die Party kann losgehen.'); },
   twin(v) { ui.sheet = null; setMe(m => { m.missions.find(y => y.s === 'open').d = v; }); toast('Tipp gespeichert.'); },

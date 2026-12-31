@@ -4,6 +4,7 @@ import * as C from './content.js';
 import * as W from './wolf.js';
 import * as F from './face.js';
 import { IC } from './icons.js';
+import * as X from './extra.js';
 const $ = s => document.querySelector(s), app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rnd = n => Math.floor(Math.random() * n), pick = a => a[rnd(a.length)];
@@ -33,21 +34,16 @@ const tally = (o) => { const c = {}; Object.values(o).forEach(v => c[v] = (c[v] 
 // Jede Etappe bringt 1 Punkt, die komplette Mission 5 extra.
 const goal = m => C.MISSIONEN[m.i][0], full = m => (m.c || 0) >= goal(m);
 const mPts = m => !m.p || m.s === 'swap' ? 0 : (m.c || 0) + (full(m) ? 5 : 0);
-// Doppelgänger: gleiche Mission, zur selben Zeit unterwegs.
-const same = (a, b) => a.i === b.i && a.x === b.x;
-const end = m => m.s === 'caught' ? m.t : Infinity;
-const doubles = (m, pk) => players().filter(p => p.pk !== pk && p.missions.some(y => y.p && y.s !== 'swap' && same(m, y) && y.a < end(m) && m.a < end(y)));
-const found = (m, pk) => G().reveal && m.d && doubles(m, pk).some(p => p.pk === m.d);
 function missionScore(pk) {
   let s = 0;
-  for (const p of players()) for (const m of p.missions || []) { if (p.pk === pk) s += mPts(m) + (found(m, pk) ? 5 : 0); if (m.p && m.s === 'caught' && m.by === pk) s += 3; }
+  for (const p of players()) for (const m of p.missions || []) { if (p.pk === pk) s += mPts(m); if (m.p && m.s === 'caught' && m.by === pk) s += 3; }
   return s;
 }
 
 /* ---------- Bausteine ---------- */
 // Überschrift aus ausgeschnittenen Buchstaben
 const cut = t => { const w = t.split(' '), l = Math.max(...w.map(x => x.length)); let i = 0; return `<span class="cut" style="--l:${l}" aria-label="${t}">${w.map(x => `<span aria-hidden="true">${[...x].map(c => `<i class="k${i++ % 5}">${c}</i>`).join('')}</span>`).join(' ')}</span>`; };
-const ICON = { wolf: 'wolf', wer: 'hand', werwars: 'war', karaoke: 'bild', bluff: 'buch', maulwurf: 'maul', stuhl: 'stuhl', bombe: 'bombe', rad: 'rad', finale: 'uhr' };
+const ICON = { wolf: 'wolf', wer: 'hand', werwars: 'war', karaoke: 'bild', bluff: 'buch', maulwurf: 'maul', stuhl: 'stuhl', bombe: 'bombe', rad: 'rad', finale: 'uhr', tabu: 'tabu', mime: 'mime', nie: 'nie', fragen: 'fragen' };
 const icon = k => `<svg class="ic" viewBox="-4 -4 108 108" aria-hidden="true">${IC[ICON[k]]}</svg>`;
 const artOf = pk => { const d = all('f').find(x => x.pk === pk)?.v.d; return F.valid(d) ? d : null; };
 const face = p => { const d = p.pk && artOf(p.pk); return d ? `<i class="pic1"><img src="${F.url(d)}" alt=""></i>` : `<i>${esc(p.face || (p.name || '?')[0])}</i>`; };
@@ -183,9 +179,47 @@ function wolfNext(g, v) {
   if (g.phase === 'dawn') g.phase = d.mayor ? 'vote' : 'mayor'; else { W.startNight(d); g.phase = 'night'; }
 }
 
+/* ---------- Teamspiele und Gesprächsrunden ohne Dauer-Handy ---------- */
+const TCOL = ['Rot', 'Gelb', 'Grün'], SECS = 60;
+const actor = d => { const t = d.teams[d.turn % d.teams.length]; return t[Math.floor(d.turn / d.teams.length) % t.length]; };
+const drives = g => !ui.tv && (actor(g.d) === net.pk || isHost() && bots().some(b => b.pk === actor(g.d)));
+const teamGame = (key, o) => ({ ...o, min: 4,
+  init(g) { const p = shuffle(players().map(x => x.pk)), k = p.length >= 6 ? 3 : 2; g.phase = 'ready'; g.d = { turn: 0, teams: Array.from({ length: k }, (_, i) => p.filter((_, j) => j % k === i)), pt: Array(k).fill(0), n: 0, w: 0 }; },
+  view(g) {
+    const d = g.d, a = actor(d), t = d.turn % d.teams.length, list = d.teams.map((m, i) => `<li><p><b>Team ${TCOL[i]}: ${d.pt[i]}</b></p><div class="chips">${m.map(p => who(P(p))).join('')}</div></li>`).join('');
+    if (g.phase === 'win') { const m = Math.max(...d.pt), i = d.pt.indexOf(m); return `<div class="champ"><p>Sieger bei ${o.n}</p><b>Team ${TCOL[i]}</b><div class="chips">${d.teams[i].map(p => who(P(p))).join('')}</div></div>` + ctl(btn('Neue Runde', 'next', '', 'main'), btn('Zurück zu den Spielen', 'home', '', 'ghost')); }
+    if (g.phase === 'act') {
+      const clock = `<div class="clock" data-left></div>`, card = o.card(o.list[d.w]);
+      if (drives(g)) return `${clock}<div class="word">${card}</div><div class="ctl">${btn('Erraten!', 'tok', '', 'main')}${btn('Überspringen', 'tskip')}</div><p class="wait">Schon ${d.n} geschafft</p>`;
+      const guard = o.guard && !ui.tv && !d.teams[t].includes(net.pk);
+      return `<p class="tag">Team ${TCOL[t]} rät</p><h2 class="big">${nm(a)} ${o.verb}</h2>${clock}${guard ? `<p class="lead">Ihr passt auf:</p><div class="word">${card}</div>` : ''}<p class="wait">Schon ${d.n} geschafft</p>` + (isHost() ? ctl(btn('Zeit beenden', 'tstop', '', 'ghost')) : '');
+    }
+    return `<p class="tag">${d.turn ? `Letzte Runde: ${d.n} erraten` : 'Die Teams stehen'}</p><h2 class="big">${nm(a)} ist dran für Team ${TCOL[t]}</h2>` + (drives(g) || isHost() ? `<div class="ctl">${btn('60 Sekunden starten', 'tgo', '', 'main')}</div>` : '<p class="lead">Handys weg, hinschauen!</p>') + `<ul class="log">${list}</ul>` + (isHost() ? ctl(btn('Spiel beenden', 'home', '', 'ghost')) : '');
+  } });
+const teamStop = () => setG(g => { if (g.phase !== 'act') return false; const d = g.d; d.pt[d.turn % d.teams.length] += d.n; d.turn++; const m = Math.max(...d.pt); g.phase = d.turn >= d.teams.length * 2 && d.turn % d.teams.length === 0 && d.pt.filter(x => x === m).length === 1 ? 'win' : 'ready'; });
+const nextWord = g => { g.d.w = draw(g, g.game, GAMES[g.game].list.length); };
+let turnT = null;
+function teamClock(g) {
+  const on = g.phase === 'act' && GAMES[g.game]?.list, k = on ? g.r + g.d.turn : null;
+  if (turnT?.k !== k) { clearTimeout(turnT?.t); turnT = on ? { k, t0: Date.now() } : null; if (on && drives(g)) turnT.t = setTimeout(() => { beep(300, .8, 'sawtooth', .4); navigator.vibrate?.(500); teamStop(); }, SECS * 1000); }
+  if (turnT) document.querySelectorAll('[data-left]').forEach(e => { e.innerHTML = `<b>${Math.max(0, Math.ceil(SECS - (Date.now() - turnT.t0) / 1000))}</b>`; });
+}
+const talkGame = (key, o) => ({ ...o, min: 2,
+  init(g) { g.phase = 'talk'; const p = players().filter(x => x.pk !== g.d?.x); g.d = { q: draw(g, key, o.items.length), x: o.one ? pick(p).pk : null }; },
+  view(g) { if (g.phase === 'crown') return `<h2 class="big">${o.crown}</h2>` + (isHost() ? `<div class="grid">${players().map(p => `<button class="pickp" data-a="crownp" data-v="${p.pk}">${face(p)}${esc(p.name)}</button>`).join('')}</div>` : '<p class="lead">Der Spielleiter tippt den Sieger an.</p>') + ctl();
+    return (g.d.x ? `<p class="tag">Diese Frage geht an</p>${who(P(g.d.x))}` : '') + `<h2 class="big task">${o.items[g.d.q]}</h2><p class="lead">${o.hint}</p>` + ctl(btn(o.next, 'next', '', 'main'), btn('Beenden und Sieger küren', 'crown', '', 'ghost')); } });
+
 /* ---------- Spiele ---------- */
 const GAMES = {
   wolf: wolfGame,
+  tabu: teamGame('tabu', { n: 'Sag’s nicht!', c: 'yellow', s: 'Erklären ohne die verbotenen Wörter', list: X.TABU, guard: true, verb: 'erklärt', card: c => `<b>${c[0]}</b><p>Verboten: ${c.slice(1).join(', ')}</p>`,
+    how: 'Die App lost Teams aus. Einer erklärt seinem Team 60 Sekunden lang Begriffe, darf aber die verbotenen Wörter nicht sagen. Die anderen Teams sehen die Karte und passen auf. Nur eine Person braucht ihr Handy. Nach zwei Durchgängen gewinnt das Team mit den meisten Begriffen.' }),
+  mime: teamGame('mime', { n: 'Pantomime', c: 'teal', s: 'Zeigen statt reden, in Teams', list: X.MIME, verb: 'spielt stumm vor', card: c => `<b>${c}</b>`,
+    how: 'Die App lost Teams aus. Einer sieht den Begriff und spielt ihn 60 Sekunden lang vor, ohne zu reden. Nur sein Team rät. Nach zwei Durchgängen gewinnt das Team mit den meisten Begriffen.' }),
+  nie: talkGame('nie', { n: 'Ich hab noch nie', c: 'pink', s: 'Zehn Finger hoch, Handys weg', items: X.NIE, next: 'Nächste Aussage', hint: 'Wer das schon mal gemacht hat, nimmt einen Finger runter.', crown: 'Wer hat noch die meisten Finger oben?',
+    how: 'Alle halten zehn Finger hoch. Einer liest vor. Wer das schon mal gemacht hat, nimmt einen Finger runter, und wer mag, erzählt die Geschichte dazu. Sieger ist, wer am Ende die meisten Finger oben hat.' }),
+  fragen: talkGame('fragen', { n: 'Raus damit!', c: 'red', s: 'Ehrliche Fragen für gute Gespräche', items: X.FRAGEN, one: true, next: 'Nächste Frage', hint: 'Laut antworten. Wer nicht mag, gibt die Frage weiter.', crown: 'Wer hatte die beste Antwort?',
+    how: 'Die App zieht eine Person und eine Frage. Sie antwortet laut, die anderen dürfen nachfragen. Am Ende einigt ihr euch, wer die beste Antwort hatte.' }),
   wer: { n: 'Wer von uns …?', c: 'red', wide: true, min: 3, s: 'Jahresrückblick und Prognose für 2027',
     how: 'Eine Frage, alle stimmen heimlich ab. Wer mit der Mehrheit stimmt, bekommt 1 Punkt. Sieger ist am Ende, wer die Gruppe am besten einschätzt.',
     init(g) { g.phase = 'vote'; g.d = { q: draw(g, 'wer', C.WER.length) }; },
@@ -212,20 +246,20 @@ const GAMES = {
       else { g.d.i++; g.phase = 'guess'; }
     } },
   karaoke: { n: 'PowerPoint-Karaoke', c: 'yellow', min: 2, s: 'Vortrag halten, ohne die Folien zu kennen',
-    how: 'Eine Person hält einen todernsten Vortrag zu sechs Folien, die sie noch nie gesehen hat. Danach geben alle 1 bis 10 Punkte. Am Fernseher am besten.',
+    how: 'Eine Person hält einen todernsten Vortrag zu einem Thema mit acht passenden Folien, die sie noch nie gesehen hat. Danach geben alle 1 bis 10 Punkte. Am Fernseher am besten.',
     init(g) { g.phase = 'pick'; g.d = {}; },
     view(g) {
       if (g.phase === 'pick') return `<h2 class="big">Wer hält den Vortrag?</h2>` + (isHost() ? `<div class="grid">${players().map(p => `<button class="pickp" data-a="speaker" data-v="${p.pk}">${face(p)}${esc(p.name)}</button>`).join('')}</div>` : '') + ctl(btn('Zufällig auslosen', 'speaker', '', 'main'));
-      const sp = P(g.d.x), all6 = g.d.f.map(i => i < 0 ? C.SCHLUSS[-i - 1] : C.FOLIEN[i]);
-      if (g.phase === 'title') return `<div class="slide title"><span>Ein Vortrag von ${esc(sp.name)}</span><h3>${C.VORTRAG[g.d.q]}</h3></div>` + drv(g, 'Vortrag starten');
+      const sp = P(g.d.x), all6 = X.DECKS[g.d.q][1];
+      if (g.phase === 'title') return `<div class="slide title"><span>Ein Vortrag von ${esc(sp.name)}</span><h3>${X.DECKS[g.d.q][0]}</h3></div>` + drv(g, 'Vortrag starten');
       if (g.phase === 'slides') return folie(all6[g.d.i]) + `<p class="tag">Folie ${g.d.i + 1} von ${all6.length} · ${esc(sp.name)} trägt vor</p>` + drv(g, g.d.i + 1 < all6.length ? 'Nächste Folie' : 'Vortrag beenden');
-      const h = `<p class="tag">${C.VORTRAG[g.d.q]}</p>`;
+      const h = `<p class="tag">${X.DECKS[g.d.q][0]}</p>`;
       if (g.phase === 'rate') return h + `<h2 class="big">Wie gut war ${esc(sp.name)}?</h2>` + (ui.tv ? '' : g.d.x === net.pk ? '<p class="mine">Verbeugen und hoffen.</p>' : `<div class="nums">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button data-a="ans" data-v="${n}" class="${mine() == n ? 'on' : ''}" aria-pressed="${mine() == n}">${n}</button>`).join('')}</div>`) + waiting(audience(g.d.x)) + ctl(btn('Wertung zeigen', 'step', '', 'main'));
       return h + `<div class="reveal"><strong class="huge">${g.d.avg}</strong>${who(sp)}<p>Durchschnitt der Jury. Der beste Vortrag gewinnt.</p></div>` + again('Nächster Vortrag');
     },
     step(g, a) {
       if (g.phase === 'title') { g.phase = 'slides'; g.d.i = 0; }
-      else if (g.phase === 'slides') { if (g.d.i + 1 < g.d.f.length) g.d.i++; else { g.phase = 'rate'; delete g.d.i; } }
+      else if (g.phase === 'slides') { if (g.d.i + 1 < X.DECKS[g.d.q][1].length) g.d.i++; else { g.phase = 'rate'; delete g.d.i; } }
       else if (g.phase === 'rate') { const v = Object.entries(a).filter(([k]) => k !== g.d.x).map(([, v]) => +v); const m = v.length ? v.reduce((x, y) => x + y) / v.length : 0; g.d.avg = m.toFixed(1).replace('.', ','); g.scores[g.d.x] = Math.max(g.scores[g.d.x] || 0, Math.round(m * 10)); g.phase = 'res'; }
     } },
   bluff: { n: 'Bluff-Lexikon', c: 'blue', wide: true, min: 3, s: 'Erfinde die glaubwürdigste Erklärung oder wisse es wirklich',
@@ -305,22 +339,18 @@ const stage = g => g.phase === 'champ' ? champView(g) : GAMES[g.game].view(g);
 /* ---------- Missionen ---------- */
 const mText = m => esc(C.MISSIONEN[m.i][1].replace('{X}', m.x ? P(m.x).name : 'jemanden'));
 function drawMission(m) {
-  const usedAll = everyone().flatMap(p => (p.missions || []).map(y => y.i)), own = (m.missions || []).map(y => y.i), others = players().filter(p => p.pk !== net.pk);
-  // Läuft jemand noch allein mit einer Mission rum, bekommst du dieselbe.
-  const open = others.flatMap(p => (p.missions || []).filter(y => y.p && y.s === 'open'));
-  const lone = open.filter(y => open.filter(z => same(y, z)).length === 1 && y.x !== net.pk && !own.includes(y.i));
-  if (lone.length) { const y = pick(lone); m.missions.push({ i: y.i, s: 'open', a: Date.now(), p: 1, ...(y.x ? { x: y.x } : {}) }); return; }
+  const usedAll = players().flatMap(p => (p.missions || []).map(y => y.i)), own = (m.missions || []).map(y => y.i), others = players().filter(p => p.pk !== net.pk);
   let pool = C.MISSIONEN.map((t, i) => i).filter(i => !own.includes(i) && (others.length || !C.MISSIONEN[i][1].includes('{X}')));
   const fresh = pool.filter(i => !usedAll.includes(i)); if (fresh.length) pool = fresh; if (!pool.length) return;
   const i = pick(pool); m.missions.push({ i, s: 'open', a: Date.now(), p: 1, ...(C.MISSIONEN[i][1].includes('{X}') ? { x: pick(others).pk } : {}) });
 }
 const missionChamp = () => { const w = best(missionScore); return w.length ? crown(w, w.length > 1 ? 'Gleichstand bei den Geheimmissionen' : 'Meisteragent des Abends') : '<p class="lead">Keiner hat bei den Missionen gepunktet.</p>'; };
-const renew = () => { if (me().missions.some(x => !x.p)) setMe(m => { m.missions = []; drawMission(m); }); };
+const renew = () => { if (me().missions.some(x => !x.p || x.s === 'open' && !G().reveal && players().some(o => o.pk < net.pk && o.missions.some(y => y.s === 'open' && y.i === x.i)))) setMe(m => { m.missions = []; drawMission(m); }); };
 function missionView() {
   const m = me(), open = m.missions.find(x => x.s === 'open'), g = G(), swaps = m.missions.filter(x => x.s === 'swap').length;
   const log = players().flatMap(p => p.missions.filter(x => x.p && x.s !== 'swap' && (x.s !== 'open' || g.reveal)).map(x => ({ p, x }))).sort((a, b) => (b.x.t || 0) - (a.x.t || 0));
-  return (g.reveal ? missionChamp() : '') + `<h1>${cut('Deine Mission')}</h1>` + (open ? hold(`<p class="mt">${mText(open)}</p>`) + `${g.reveal ? '<p class="mine">Die Missionen sind aufgedeckt. Du wurdest nicht erwischt!</p>' : `<div class="prog"><p><b>${open.c || 0} von ${goal(open)}</b> Etappen</p><div class="steps">${Array.from({ length: goal(open) }, (_, k) => `<i class="${k < (open.c || 0) ? 'on' : ''}"></i>`).join('')}</div>${full(open) ? '<p class="mine">Mission erfüllt! Jetzt nur nicht auffliegen.</p>' : btn('Etappe geschafft', 'mstep', '', 'main')}${open.c ? '<button class="link" data-a="mback">Eine Etappe zurück</button>' : ''}</div><p class="note">Du hast den ganzen Abend Zeit. Jede Etappe bringt 1 Punkt, die komplette Mission 5 extra. Wer errät, was du vorhast, bekommt 3 Punkte, und du ziehst eine neue Mission. Beim Aufdecken gewinnt der beste Agent.</p><div class="twin"><h2>Dein Doppelgänger</h2><p>Irgendwer hier hat wahrscheinlich genau dieselbe Mission. Finde bis zum Aufdecken raus, wer. Richtig getippt bringt 5 Punkte.</p>${open.d ? `<p class="mine">Dein Tipp: ${esc(P(open.d).name)}</p>` : ''}${btn(open.d ? 'Tipp ändern' : 'Tipp abgeben', 'sheet', 'twin')}</div><div class="ctl">${btn('Ich wurde erwischt', 'mcaught', '')}${swaps < 2 ? btn(`Andere Mission (noch ${2 - swaps}×)`, 'mswap', '', 'ghost') : ''}</div>`}` : `<p class="note">Du hast gerade keine offene Mission.</p>${btn('Neue Mission ziehen', 'mnew', '', 'main')}`)
-    + `<h2>Aufgedeckt</h2>` + (log.length ? `<ul class="log">${log.map(({ p, x }) => `<li>${who(p)}<p>${!g.reveal && players().some(o => o.pk !== p.pk && o.missions.some(y => y.p && y.s === 'open' && same(x, y))) ? 'Die Mission bleibt geheim: Der Doppelgänger läuft noch frei rum.' : mText(x)}</p><small class="${x.s}">${x.s === 'caught' ? 'Erwischt von ' + esc(P(x.by).name) : 'Nie erwischt!'} · ${x.c || 0} von ${goal(x)} Etappen · ${mPts(x)} ${mPts(x) === 1 ? 'Punkt' : 'Punkte'}</small>${g.reveal ? `<p class="dbl">${doubles(x, p.pk).length ? 'Doppelgänger: ' + doubles(x, p.pk).map(o => esc(o.name)).join(', ') + (x.d ? found(x, p.pk) ? '. Richtig getippt, +5!' : `. Tipp war ${esc(P(x.d).name)}.` : '. Kein Tipp abgegeben.') : 'War als Einzelagent unterwegs.'}</p>` : ''}</li>`).join('')}</ul>` : '<p class="note">Noch wurde keiner erwischt. Achtet darauf, wer etwas im Schilde führt.</p>')
+  return (g.reveal ? missionChamp() : '') + `<h1>${cut('Deine Mission')}</h1>` + (open ? hold(`<p class="mt">${mText(open)}</p>`) + `${g.reveal ? '<p class="mine">Die Missionen sind aufgedeckt. Du wurdest nicht erwischt!</p>' : `<div class="prog"><p><b>${open.c || 0} von ${goal(open)}</b> Etappen</p><div class="steps">${Array.from({ length: goal(open) }, (_, k) => `<i class="${k < (open.c || 0) ? 'on' : ''}"></i>`).join('')}</div>${full(open) ? '<p class="mine">Mission erfüllt! Jetzt nur nicht auffliegen.</p>' : btn('Etappe geschafft', 'mstep', '', 'main')}${open.c ? '<button class="link" data-a="mback">Eine Etappe zurück</button>' : ''}</div><p class="note">Du hast den ganzen Abend Zeit. Jede Etappe bringt 1 Punkt, die komplette Mission 5 extra. Wer errät, was du vorhast, bekommt 3 Punkte, und du ziehst eine neue Mission. Beim Aufdecken gewinnt der beste Agent.</p><div class="ctl">${btn('Ich wurde erwischt', 'mcaught', '')}${swaps < 2 ? btn(`Andere Mission (noch ${2 - swaps}×)`, 'mswap', '', 'ghost') : ''}</div>`}` : `<p class="note">Du hast gerade keine offene Mission.</p>${btn('Neue Mission ziehen', 'mnew', '', 'main')}`)
+    + `<h2>Aufgedeckt</h2>` + (log.length ? `<ul class="log">${log.map(({ p, x }) => `<li>${who(p)}<p>${mText(x)}</p><small class="${x.s}">${x.s === 'caught' ? 'Erwischt von ' + esc(P(x.by).name) : 'Nie erwischt!'} · ${x.c || 0} von ${goal(x)} Etappen · ${mPts(x)} ${mPts(x) === 1 ? 'Punkt' : 'Punkte'}</small></li>`).join('')}</ul>` : '<p class="note">Noch wurde keiner erwischt. Achtet darauf, wer etwas im Schilde führt.</p>')
     + (g.reveal ? '' : btn('Alle Missionen aufdecken', 'sheet', 'reveal', 'ghost'));
 }
 
@@ -356,7 +386,6 @@ function sheet() {
   if (s === 'tv') b = `<h2>Auf den Fernseher</h2><p>Öffne am Laptop diese Adresse und schließ ihn an den Fernseher an:</p><p class="url">${esc(link())}#TV</p>${btn('Dieses Gerät als Fernseher nutzen', 'gotv', '', 'main')}`;
   if (s === 'reveal') b = `<h2>Alle Missionen aufdecken?</h2><p>Dann sehen alle, wer was gemacht hat, und es gibt keine weiteren Missionspunkte. Das ist fürs Finale gedacht.</p>${btn('Ja, aufdecken', 'reveal', '', 'main')}`;
   if (s === 'caught') b = `<h2>Wer hat dich erwischt?</h2><div class="grid">${players().filter(p => p.pk !== net.pk).map(p => `<button class="pickp" data-a="caughtby" data-v="${p.pk}">${face(p)}${esc(p.name)}</button>`).join('')}</div>`;
-  if (s === 'twin') b = `<h2>Wer hat dieselbe Mission?</h2><p>Ob dein Tipp stimmt, erfährst du erst beim Aufdecken.</p><div class="grid">${players().filter(p => p.pk !== net.pk).map(p => `<button class="pickp" data-a="twin" data-v="${p.pk}">${face(p)}${esc(p.name)}</button>`).join('')}</div>`;
   if (s === 'pray') b = `<h2>Kleine Gruppen bilden</h2><p>Alle werden zufällig aufgeteilt. Jeder sieht auf dem Handy seine Gruppe mit den Anliegen, der Fernseher zeigt alle Gruppen.</p>${[2, 3, 4].map(n => btn(`${n}er-Gruppen`, 'pray', n, 'main')).join('')}`;
   if (s === 'bots') b = `<h2>Probelauf beenden?</h2><p>Die Testspieler gehen raus, laufende Spiele enden und du bekommst eine frische Mission.</p>${btn('Ja, alles zurücksetzen', 'endtest', '', 'main')}`;
   if (s.startsWith('kick:')) { const p = P(s.slice(5)); b = `<h2>${esc(p.name)} entfernen?</h2><p>Zum Beispiel, wenn sich jemand doppelt angemeldet hat.</p>${btn('Entfernen', 'kick', s.slice(5), 'main')}`; }
@@ -399,6 +428,7 @@ function effects(g) {
   const mineB = g.game === 'bombe' && g.phase === 'tick' && g.d.x === net.pk && !ui.tv;
   if (mineB && bomb?.rev !== g.rev) { clearTimeout(bomb?.t); bomb = { rev: g.rev, t0: Date.now(), left: g.d.left }; navigator.vibrate?.(120); const tick = () => { const l = bomb.left - (Date.now() - bomb.t0); if (l <= 0) { bomb = null; setG(x => { if (x.game !== 'bombe' || x.phase !== 'tick') return false; x.phase = 'boom'; players().forEach(p => p.pk !== x.d.x && add(x, p.pk, 1)); }); return; } beep(700); bomb.t = setTimeout(tick, Math.min(l, 180 + l / 45)); }; tick(); }
   if (!mineB && bomb) { clearTimeout(bomb.t); bomb = null; }
+  teamClock(g);
   const k = g.r + g.phase; if (k !== fxKey) { const first = !fxKey; fxKey = k; if (first) return; if (g.phase === 'boom') { beep(300, .9, 'sawtooth', .4); navigator.vibrate?.([200, 60, 400]); } if (g.phase === 'win' || g.phase === 'champ' && best(x => g.scores[x] || 0).length === 1) fireworks(9000); }
 }
 function startSpin(g) { ui.spin = g.r; const names = players(); let n = 0; const go = () => { const e = $('#spin'); if (e) e.innerHTML = who(names[n % names.length]); beep(500 + n * 12, .04); if (n++ < 20) setTimeout(go, 50 + n * 9); else { ui.spin = null; render(); } }; setTimeout(go, 80); }
@@ -413,6 +443,7 @@ function fly() {
 const target = () => { const n = new Date(); return n.getMonth() === 0 && n.getDate() < 3 ? null : new Date(n.getFullYear() + 1, 0, 1); };
 let hadTarget = target() !== null;
 function tickClock() {
+  if (turnT) teamClock(G());
   const t = target(); let s = '', big = '';
   if (!t) { s = 'Frohes neues Jahr!'; big = `<b>${new Date().getFullYear()}</b><span>Frohes neues Jahr!</span>`; if (hadTarget) { hadTarget = false; fireworks(45000); beep(1046, .8, 'triangle', .3); navigator.vibrate?.([300, 100, 300, 100, 600]); } }
   else { const d = Math.max(0, Math.ceil((t - Date.now()) / 1000)), p = x => String(x).padStart(2, '0'); s = `${p(Math.floor(d / 3600))}:${p(Math.floor(d / 60) % 60)}:${p(d % 60)}`; big = d <= 60 ? `<b class="last">${d}</b>` : `<span>Noch</span><b>${s}</b>`; if (d <= 10 && G().game === 'finale') beep(660, .12); }
@@ -488,8 +519,11 @@ const A = {
   home() { setG(g => { g.game = 'home'; g.phase = ''; g.d = {}; g.r = Date.now().toString(36); }); },
   step() { const a = answers(); setG(g => GAMES[g.game]?.step?.(g, a)); },
   champ() { setG(g => { g.phase = 'champ'; }); },
+  tgo() { setG(g => { if (g.phase !== 'ready') return false; g.phase = 'act'; g.d.n = 0; nextWord(g); }); beep(880, .15); },
+  tok() { setG(g => { if (g.phase !== 'act') return false; g.d.n++; nextWord(g); }); beep(1000, .08); }, tskip() { setG(g => { if (g.phase !== 'act') return false; nextWord(g); }); }, tstop: teamStop,
+  crown() { setG(g => { g.phase = 'crown'; }); }, crownp(v) { setG(g => { g.scores = { [v]: 1 }; g.phase = 'champ'; }); },
   takeover() { setG(g => { g.host = net.pk; }); },
-  speaker(v) { setG(g => { if (g.phase !== 'pick') return false; g.d = { x: v || pick(players()).pk, q: draw(g, 'vortrag', C.VORTRAG.length), f: [] }; for (let i = 0; i < 5; i++) g.d.f.push(draw(g, 'folien', C.FOLIEN.length)); g.d.f.push(-1 - rnd(C.SCHLUSS.length)); g.phase = 'title'; }); },
+  speaker(v) { setG(g => { if (g.phase !== 'pick') return false; g.d = { x: v || pick(players()).pk, q: draw(g, 'decks', X.DECKS.length) }; g.phase = 'title'; }); },
   ans(v) { answer(v); beep(520, .04); },
   send(id) { const t = (ui.draft[id] || '').trim(); if (!t) return toast('Schreib erst etwas rein.'); ui.draft[id] = ''; answer(t); },
   pass() { const b = bomb; if (!b) return; setG(g => { if (g.phase !== 'tick' || g.d.x !== net.pk) return false; g.d.left = Math.max(1, b.left - (Date.now() - b.t0)); const o = players().filter(p => p.pk !== net.pk); g.d.x = pick(o).pk; }); },
@@ -503,7 +537,6 @@ const A = {
   wcast() { ui.cast = !ui.cast; },
   judge(i) { setG(g => { const o = g.phase === 'res' && g.game === 'bluff' && g.d.o[i]; if (!o || !o.by) return false; o.ok = o.ok ? 0 : 1; add(g, o.by, o.ok ? 3 : -3); }); },
   endtest() { ui.sheet = null; const out = bots().map(b => b.pk); setG(g => { g.kicked = [...new Set([...g.kicked, ...out])]; g.scores = {}; g.used = {}; g.reveal = false; g.game = 'home'; g.phase = ''; g.d = {}; g.r = Date.now().toString(36); }); setMe(m => { m.missions = []; drawMission(m); }); toast('Alles auf Anfang. Die Party kann losgehen.'); },
-  twin(v) { ui.sheet = null; setMe(m => { m.missions.find(y => y.s === 'open').d = v; }); toast('Tipp gespeichert.'); },
   wish() { const t = (ui.draft.g || '').trim(); ui.editG = false; put('b', { t }); toast(t ? 'Dein Anliegen ist drin.' : 'Dein Anliegen ist gelöscht.'); },
   editwish() { ui.draft.g = wishOf(net.pk); ui.editG = true; },
   pray(n) { ui.sheet = null; setG(g => { g.game = 'gebet'; g.host = net.pk; g.r = Date.now().toString(36) + rnd(999); g.d = { n: +n }; GAMES.gebet.init(g); }); },

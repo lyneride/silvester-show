@@ -100,3 +100,5 @@ textarea,input,#pad{border-radius:0}.steps i{border-radius:0;height:20px;transfo
 .vb em,.vb em::before{border-radius:0}.cols button,.tools div button{border-radius:4px}#toast{border-radius:0;clip-path:var(--b)}.off{color:var(--yellow)}
 .tv .logo .cut{font-size:4.6vw}.tv .logo{max-width:46vw}.tv .cut{font-size:5vh}.lobby .logo .cut{font-size:3.3vw}
 @media(max-width:350px){.card.wide .ic{width:76px;height:76px}.card.dark .ic{width:92px;height:92px}}
+.word{background:#fff;color:var(--ink);clip-path:var(--c);padding:30px 20px;text-align:center}.word b{font:400 38px/1.05 Lilita}.word p{margin-top:10px;font-size:19px;font-weight:600;color:#b02a17}.stage .clock[data-left]{padding:8px 0}.champ .chips{justify-content:center}.champ .who b{font:600 20px Fredoka}.champ .chips .pic1{width:56px;height:56px}
+.slide ol{font-size:6.2cqw}.slide h3{font-size:7cqw}.tv .slide ol{font-size:4.4cqw}

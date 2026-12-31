@@ -48,7 +48,7 @@ function waiting(ids = players().map(p => p.pk)) {
   const a = answers(), miss = ids.filter(i => !(i in a));
   return `<p class="wait">${miss.length ? `${ids.length - miss.length} von ${ids.length} fertig. Es fehlen: ${miss.map(i => esc(P(i).name)).join(', ')}` : 'Alle sind fertig!'}</p>`;
 }
-const ctl = (...b) => ui.tv ? '' : isHost() ? `<div class="ctl">${b.join('')}</div>` : `<p class="lead">${esc(P(G().host).name)} leitet diese Runde. <button class="link" data-a="takeover">Übernehmen</button></p>`;
+const ctl = (...b) => ui.tv ? '' : isHost() ? `<div class="ctl">${b.join('')}${b.join('').includes('data-a="home"') ? '' : '<button class="link" data-a="home">Spiel abbrechen</button>'}</div>` : `<p class="lead">${esc(P(G().host).name)} leitet diese Runde. <button class="link" data-a="takeover">Übernehmen</button></p>`;
 const again = (l = 'Nächste Runde') => ctl(btn(l, 'next', '', 'main'), btn('Zurück zu den Spielen', 'home', '', 'ghost'));
 const voteBar = (label, n, max, win) => `<div class="vb ${win ? 'win' : ''}"><span>${label}</span><em style="--w:${max ? n / max * 100 : 0}%"></em><b>${n}</b></div>`;
 const hold = (inner, label = 'Gedrückt halten zum Anschauen') => `<div class="hold" data-hold tabindex="0" role="button" aria-label="${label}"><div class="cover"><b>Streng geheim</b><span>${label}</span></div><div class="secret">${inner}</div></div>`;
@@ -184,7 +184,7 @@ const GAMES = {
     },
     step(g) { g.phase = 'win'; } }
 };
-const drv = (g, l) => ui.tv ? '' : (g.d.x === net.pk || isHost()) ? `<div class="ctl">${btn(l, 'step', '', 'main')}</div>` : `<p class="lead">${esc(P(g.d.x).name)} blättert selbst weiter. <button class="link" data-a="takeover">Übernehmen</button></p>`;
+const drv = (g, l) => ui.tv ? '' : (g.d.x === net.pk || isHost()) ? `<div class="ctl">${btn(l, 'step', '', 'main')}${isHost() ? '<button class="link" data-a="home">Spiel abbrechen</button>' : ''}</div>` : `<p class="lead">${esc(P(g.d.x).name)} blättert selbst weiter. <button class="link" data-a="takeover">Übernehmen</button></p>`;
 const ranked = () => players().map(p => ({ ...p, pts: score(p.pk) })).sort((a, b) => b.pts - a.pts);
 
 /* ---------- Missionen ---------- */
@@ -238,13 +238,14 @@ function sheet() {
   if (s === 'caught') b = `<h2>Wer hat dich erwischt?</h2><div class="grid">${players().filter(p => p.pk !== net.pk).map(p => `<button class="pickp" data-a="caughtby" data-v="${p.pk}"><i>${esc(p.face)}</i>${esc(p.name)}</button>`).join('')}</div>`;
   if (s === 'twin') b = `<h2>Wer hat dieselbe Mission?</h2><p>Ob dein Tipp stimmt, erfährst du erst beim Aufdecken.</p><div class="grid">${players().filter(p => p.pk !== net.pk).map(p => `<button class="pickp" data-a="twin" data-v="${p.pk}"><i>${esc(p.face)}</i>${esc(p.name)}</button>`).join('')}</div>`;
   if (s === 'pray') b = `<h2>Kleine Gruppen bilden</h2><p>Alle werden zufällig aufgeteilt. Jeder sieht auf dem Handy seine Gruppe mit den Anliegen, der Fernseher zeigt alle Gruppen.</p>${[2, 3, 4].map(n => btn(`${n}er-Gruppen`, 'pray', n, 'main')).join('')}`;
+  if (s === 'bots') b = `<h2>Probelauf beenden?</h2><p>Die Testspieler gehen raus, alle Spielpunkte werden gelöscht und du bekommst eine frische Mission.</p>${btn('Ja, alles zurücksetzen', 'endtest', '', 'main')}`;
   if (s.startsWith('kick:')) { const p = P(s.slice(5)); b = `<h2>${esc(p.name)} entfernen?</h2><p>Zum Beispiel, wenn sich jemand doppelt angemeldet hat.</p>${btn('Entfernen', 'kick', s.slice(5), 'main')}`; }
   return `<div class="back" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true">${b}${btn('Schließen', 'close', '', 'ghost')}</div>`;
 }
 function home() {
   return `<h1>Was spielen wir?</h1><div class="cards">${Object.entries(GAMES).filter(([, x]) => !x.hidden).map(([k, x]) => `<button class="card ${x.c}" data-a="sheet" data-v="${k}"><b>${x.n}</b><span>${x.s}</span></button>`).join('')}</div><div class="ctl">${btn('Freunde reinholen', 'sheet', 'invite')}${btn('Auf den Fernseher', 'sheet', 'tv')}</div>`;
 }
-const rankView = () => `<h1>Rangliste</h1><ol class="rank">${ranked().map(p => `<li>${who(p, p.pk === net.pk ? '<small>du</small>' : '')}<b>${p.pts}</b>${p.pk !== net.pk ? `<button class="x" data-a="sheet" data-v="kick:${p.pk}" aria-label="${esc(p.name)} entfernen">×</button>` : ''}</li>`).join('')}</ol><p class="note">Missionen zählen mit: 1 Punkt pro Etappe, 5 für eine komplette Mission, 3 Punkte fürs Erwischen, 5 Punkte für den richtigen Doppelgänger.</p>${btn('Abmelden', 'logout', '', 'ghost')}`;
+const rankView = () => `<h1>Rangliste</h1><ol class="rank">${ranked().map(p => `<li>${who(p, p.pk === net.pk ? '<small>du</small>' : '')}<b>${p.pts}</b>${p.pk !== net.pk ? `<button class="x" data-a="sheet" data-v="kick:${p.pk}" aria-label="${esc(p.name)} entfernen">×</button>` : ''}</li>`).join('')}</ol><p class="note">Missionen zählen mit: 1 Punkt pro Etappe, 5 für eine komplette Mission, 3 Punkte fürs Erwischen, 5 Punkte für den richtigen Doppelgänger.</p>${bots().length ? btn('Testspieler entfernen', 'sheet', 'bots') + '<br>' : ''}${btn('Abmelden', 'logout', '', 'ghost')}`;
 function page() {
   const g = G(), run = g.game !== 'home' && GAMES[g.game];
   if (ui.screen === 'load') return `<main class="start">${logo}<p class="lead">Verbinde …</p></main>`;
@@ -259,7 +260,7 @@ function page() {
 let lastHtml = '', queued = false, holding = false;
 function render() { if (!queued) { queued = true; setTimeout(paint, 30); } }
 function paint() {
-  queued = false; if (holding) return; const g = G();
+  queued = false; runBots(G()); if (holding) return; const g = G();
   if (ui.screen === 'app' && g.r !== ui.lastR) { if (ui.lastR !== null || g.game !== 'home') { ui.tab = 'spiele'; ui.sheet = null; if (g.game !== 'home') navigator.vibrate?.(80); if (g.game === 'rad' && g.phase === 'do') startSpin(g); } ui.lastR = g.r; ui.react = null; ui.draft.w = ui.draft.b = ''; }
   const h = page(); if (h === lastHtml) return; lastHtml = h;
   const f = document.activeElement?.dataset?.d, pos = document.activeElement?.selectionStart, sc = document.scrollingElement.scrollTop, k = ui.screen + ui.tab + key(g);
@@ -297,6 +298,32 @@ function tickClock() {
 }
 setInterval(tickClock, 1000); setInterval(render, 30000);
 let tt; function toast(m) { const e = $('#toast'); e.textContent = m; e.className = 'on'; clearTimeout(tt); tt = setTimeout(() => e.className = '', 2600); }
+
+/* ---------- Testspieler: antworten von selbst, gesteuert vom Gerät des Spielleiters ---------- */
+const BOTS = [['Tina (Test)', '0001'], ['Timo (Test)', '0002']], botKeys = {};
+const bots = () => players().filter(p => BOTS.some(b => b[0] === p.name));
+const LIES = ['Ein altes Werkzeug zum Schälen von Kastanien', 'Die Angst vor zu langen Fluren', 'Ein Tanz aus dem Allgäu', 'Der letzte Rest in der Zahnpastatube', 'Ein Fachwort für schiefe Regale'];
+const CONFESS = ['Ich habe einen ganzen Tag lang zwei verschiedene Schuhe getragen', 'Weniger aufschieben, aber erst ab Februar', 'Ein sehr großes Stück Käsekuchen', 'Ich habe einer Schaufensterpuppe Hallo gesagt'];
+let botKey = '';
+function botMove(g, b) {
+  const o = players().filter(p => p.pk !== b.pk), f = g.phase;
+  if (g.game === 'werwars' && f === 'write') return pick(CONFESS);
+  if (g.game === 'bluff') return f === 'write' ? pick(LIES) : f === 'vote' ? String(pick(g.d.o.map((x, i) => i).filter(i => g.d.o[i].by !== b.pk))) : undefined;
+  if (g.game === 'stuhl' && f === 'vote') return String(rnd(2));
+  if (g.game === 'karaoke' && f === 'rate' && g.d.x !== b.pk) return String(4 + rnd(7));
+  if (g.game === 'rad' && f === 'do' && g.d.x !== b.pk) return '1';
+  if (g.game === 'reaktion' && f === 'run') return 280 + rnd(350);
+  if (['wer', 'maulwurf'].includes(g.game) && f === 'vote' || g.game === 'werwars' && f === 'guess') return pick(o).pk;
+}
+function runBots(g) {
+  if (!isHost() || ui.screen !== 'app') return; const bs = bots(); if (!bs.length) return;
+  if (g.game === 'bombe' && g.phase === 'tick' && bs.some(b => b.pk === g.d.x)) {
+    const k = 'b' + g.rev; if (k === botKey) return; botKey = k; const d = 1200 + rnd(1800), over = g.d.left <= d;
+    return void setTimeout(() => setG(x => { if (x.rev !== g.rev) return false; if (over) { x.phase = 'boom'; players().forEach(p => p.pk !== x.d.x && add(x, p.pk, 1)); } else { x.d.left -= d; x.d.x = pick(players().filter(p => p.pk !== x.d.x)).pk; } }), over ? Math.max(300, g.d.left) : d);
+  }
+  const k = key(g); if (k === botKey) return; botKey = k;
+  bs.forEach((b, i) => setTimeout(async () => { const n = G(); if (key(n) !== k || b.pk in answers()) return; const v = botMove(n, b); if (v === undefined) return; const u = botKeys[b.name] ||= await deriveUser(...BOTS.find(x => x[0] === b.name)); if (u.pk === b.pk && key() === k) put('a', { k, v }, u); }, 900 + i * 700 + rnd(600)));
+}
 
 /* ---------- Aktionen ---------- */
 const PARTY = 'ABZ483BA'; // Es gibt genau eine Party. Neuer Wert = frische Party ohne alte Punkte.
@@ -338,6 +365,7 @@ const A = {
   },
   mstep() { let f; setMe(m => { const x = m.missions.find(y => y.s === 'open'); if (full(x)) return; x.c = (x.c || 0) + 1; f = full(x); }); if (f) { toast('Mission erfüllt! 5 Punkte extra.'); fireworks(2500); } },
   mback() { setMe(m => { const x = m.missions.find(y => y.s === 'open'); x.c = Math.max(0, (x.c || 0) - 1); }); },
+  endtest() { ui.sheet = null; const out = bots().map(b => b.pk); setG(g => { g.kicked = [...new Set([...g.kicked, ...out])]; g.scores = {}; g.used = {}; g.reveal = false; g.game = 'home'; g.phase = ''; g.d = {}; g.r = Date.now().toString(36); }); setMe(m => { m.missions = []; drawMission(m); }); toast('Alles auf Anfang. Die Party kann losgehen.'); },
   twin(v) { ui.sheet = null; setMe(m => { m.missions.find(y => y.s === 'open').d = v; }); toast('Tipp gespeichert.'); },
   wish() { const t = (ui.draft.g || '').trim(); ui.editG = false; put('b', { t }); toast(t ? 'Dein Anliegen ist drin.' : 'Dein Anliegen ist gelöscht.'); },
   editwish() { ui.draft.g = wishOf(net.pk); ui.editG = true; },

@@ -53,15 +53,15 @@ function store(type, pk, at, v) {
 export async function deriveUser(name, pin) { const sk = await stretch(name.trim().toLowerCase() + '|' + pin, 'user|' + net.code, 256); return { sk, pk: getPublicKey(sk) }; }
 export function setUser(u) { net.sk = u.sk; net.pk = u.pk; }
 export function guest() { const sk = generateSecretKey(); return { sk, pk: getPublicKey(sk) }; }
-export async function put(type, v) {
-  const old = net.docs.get(type + ':' + net.pk);
-  const at = Math.max(Math.floor(Date.now() / 1000), (last[type] || 0) + 1, old ? old.at + 1 : 0); last[type] = at;
-  store(type, net.pk, at, v);
+export async function put(type, v, u = net) {
+  const old = net.docs.get(type + ':' + u.pk), id = type + u.pk;
+  const at = Math.max(Math.floor(Date.now() / 1000), (last[id] || 0) + 1, old ? old.at + 1 : 0); last[id] = at;
+  store(type, u.pk, at, v);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(v))));
   const all = new Uint8Array(12 + ct.length); all.set(iv); all.set(ct, 12);
-  const e = finalizeEvent({ kind: KIND, created_at: at, content: b64(all), tags: [['d', tag.slice(0, 16) + ':' + type], ['t', tag], ['expiration', String(at + 5 * 86400)]] }, net.sk);
-  seen.add(e.id); if (!mine[type] || mine[type].created_at < at) mine[type] = e;
+  const e = finalizeEvent({ kind: KIND, created_at: at, content: b64(all), tags: [['d', tag.slice(0, 16) + ':' + type], ['t', tag], ['expiration', String(at + 5 * 86400)]] }, u.sk);
+  seen.add(e.id); if (!mine[id] || mine[id].created_at < at) mine[id] = e;
   socks.forEach(s => s && s.readyState === 1 && s.send(JSON.stringify(['EVENT', e])));
 }
 export const all = type => [...net.docs.values()].filter(d => d.type === type);

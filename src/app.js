@@ -76,20 +76,22 @@ function folie(f) {
 }
 
 /* ---------- Wolf im Schafspelz ---------- */
+const wasRole = (d, p) => R[d.role[p]].n + (d.turned === p ? ' (übergelaufener Verräter)' : '');
+const mayorTag = (d, p) => d.mayor === p ? '<small>🎖️ Bürgermeister</small>' : '';
 const R = W.ROLLEN, nm = p => esc(P(p).name), names = a => a.map(nm).join(' und ');
 const holder = (d, r) => W.alive(d).filter(p => d.role[p] === r);
 // Anleitung für den Erzähler: say = laut vorlesen, todo = nur für ihn, n = Anzahl Personen antippen
+const roleTag = id => `${R[id].e} ${R[id].n}`;
 const STEP = {
   schlaf: d => ({ t: d.round === 1 ? 'Die erste Nacht' : `Nacht ${d.round}`, say: 'Es wird Nacht in Bethanien. Die ganze Herde schläft ein. Alle schließen die Augen.', todo: 'Warte, bis wirklich alle die Augen zuhaben.' }),
   jonathan: d => ({ t: 'Friedensstifter', role: 'jonathan', say: 'Friedensstifter, wach auf. Zeig mir zwei Leute, die einen Bund der Freundschaft schließen.', todo: 'Tipp die beiden an, auf die er zeigt. Er darf auch sich selbst nehmen. Der Friedensstifter ist nur heute Nacht dran.', n: 2, from: W.alive(d), end: 'Friedensstifter, schließ die Augen.' }),
   bund: d => ({ t: 'Die Bundesfreunde', say: 'Ich gehe jetzt herum und tippe die beiden Bundesfreunde an. Öffnet kurz die Augen, schaut euch an, und schlaft wieder ein.', todo: `Tipp ${names(d.pair)} auf die Schulter. Auch das kommt nur in der ersten Nacht.` }),
   nathan: d => ({ t: 'Prophet', role: 'nathan', say: 'Prophet, wach auf. Von wem willst du die Wahrheit wissen?', todo: 'Tipp die Person an, auf die er zeigt.', n: 1, from: W.alive(d).filter(p => d.role[p] !== 'nathan') }),
-  nathan2: d => ({ t: 'Antwort für den Propheten', role: 'nathan', big: d.role[d.look] === 'wolf' ? '👎 Daumen runter' : '👍 Daumen hoch', todo: `Zeig dem Propheten stumm den Daumen. ${nm(d.look)} ist ${d.role[d.look] === 'wolf' ? 'ein Wolf' : 'kein Wolf'}.`, say: 'Prophet, schließ die Augen.' }),
+  nathan2: d => ({ t: 'Zeig ihm dein Handy', big: roleTag(d.role[d.look]), todo: `Das ist die Rolle von ${nm(d.look)}. Dreh dein Handy stumm zum Propheten.`, say: 'Prophet, schließ die Augen.' }),
+  verraeter: d => ({ t: 'Verräter', role: 'verraeter', say: 'Verräter, wach auf. Wen nimmst du dir zum Vorbild?', todo: 'Tipp die Person an. Der Verräter ist nur heute Nacht dran. Fliegt sein Vorbild raus, sagt dir die App Bescheid.', n: 1, from: W.alive(d).filter(p => d.role[p] !== 'verraeter'), end: 'Verräter, schließ die Augen.' }),
   samariter: d => ({ t: 'Barmherziger Samariter', role: 'samariter', say: 'Samariter, wach auf. Wen willst du heute Nacht beschützen?', todo: 'Tipp die Person an. Er darf sich selbst schützen.' + (d.last ? ` ${nm(d.last)} geht nicht, das war letzte Nacht.` : ''), n: 1, from: W.alive(d).filter(p => p !== d.last), end: 'Samariter, schließ die Augen.' }),
-  kund: d => ({ t: 'Kundschafter', role: 'kundschafter', say: 'Kundschafter, wach auf. Willst du heute Nacht jemanden auskundschaften?', todo: 'Will er, tipp die Person an, auf die er zeigt. Will er nicht, geh ohne Auswahl weiter. Das kann er nur einmal im ganzen Spiel.', n: 1, opt: 'Heute nicht', from: W.alive(d).filter(p => d.role[p] !== 'kundschafter'), end: ui.sel.length ? '' : 'Kundschafter, schließ die Augen.' }),
-  kund2: d => ({ t: 'Zeig ihm dein Handy', big: `${R[d.role[d.kund]].e} ${R[d.role[d.kund]].n}`, todo: `Das ist die Rolle von ${nm(d.kund)}. Dreh dein Handy stumm zum Kundschafter.`, say: 'Kundschafter, schließ die Augen.' }),
   engel: d => ({ t: 'Engel', role: 'engel', say: 'Engel, wach auf. Wer soll morgen verstummen?', todo: 'Tipp die Person an.' + (d.lastMute ? ` ${nm(d.lastMute)} geht nicht, das war letzte Nacht.` : ''), n: 1, from: W.alive(d).filter(p => p !== d.lastMute && d.role[p] !== 'engel'), end: 'Engel, schließ die Augen.' }),
-  wolf: d => ({ t: 'Die Wölfe', role: 'wolf', say: (d.round === 1 ? 'Wölfe im Schafspelz, wacht auf und erkennt euch.' : 'Wölfe im Schafspelz, wacht auf.') + ' Wen wollt ihr heute Nacht reißen?', todo: 'Tipp die Person an, auf die sie sich einigen.' + (holder(d, 'zachaeus').length ? ' Der Zöllner darf jetzt heimlich blinzeln. Lass dir nichts anmerken.' : ''), n: 1, from: W.alive(d).filter(p => d.role[p] !== 'wolf'), end: 'Wölfe, schließt die Augen.' }),
+  wolf: d => ({ t: 'Die Wölfe', role: 'wolf', say: (d.round === 1 ? 'Wölfe im Schafspelz, wacht auf und erkennt euch.' : 'Wölfe im Schafspelz, wacht auf.') + (d.greet && holder(d, 'wolf').includes(d.greet) ? ' Ihr habt Zuwachs bekommen, begrüßt euch.' : '') + ' Wen wollt ihr heute Nacht reißen?', todo: 'Tipp die Person an, auf die sie sich einigen.' + (d.greet && holder(d, 'wolf').includes(d.greet) ? ` Neu im Rudel ist ${nm(d.greet)}, der Verräter. Falls er nicht aufwacht, tipp ihn an.` : '') + (holder(d, 'zachaeus').length ? ' Der Zöllner darf jetzt heimlich blinzeln. Lass dir nichts anmerken.' : ''), n: 1, from: W.alive(d).filter(p => d.role[p] !== 'wolf'), end: 'Wölfe, schließt die Augen.' }),
   eliaHeal: d => ({ t: 'Wundertäter: Auferwecken', role: 'elia', say: 'Wundertäter, wach auf. Diese Person wurde gerissen. Willst du sie auferwecken?', todo: `Zeig stumm auf ${nm(d.bite)}. Diese Kraft hat er nur einmal im ganzen Spiel.`, yes: 'Ja, auferwecken', no: 'Nein', end: d.usedFire ? 'Wundertäter, schließ die Augen.' : '' }),
   eliaFire: d => ({ t: 'Wundertäter: Feuer vom Himmel', role: 'elia', say: (d.steps.includes('eliaHeal') ? '' : 'Wundertäter, wach auf. ') + 'Willst du Feuer vom Himmel fallen lassen? Dann zeig auf eine Person.', todo: 'Will er nicht, geh einfach ohne Auswahl weiter. Diese Kraft hat er nur einmal im ganzen Spiel.', n: 1, opt: 'Kein Feuer', from: W.alive(d).filter(p => d.role[p] !== 'elia'), end: 'Wundertäter, schließ die Augen.' })
 };
@@ -98,16 +100,19 @@ const selGrid = (list, d, showRole) => `<div class="grid">${list.map(p => `<butt
 const say = t => t ? `<div class="say"><span>Laut vorlesen</span><p>„${t}“</p></div>` : '';
 const abort = '<button class="link" data-a="sheet" data-v="abort">Spiel abbrechen</button>';
 const backB = () => ui.hist.length ? btn('Einen Schritt zurück', 'wback', '', 'ghost') : '';
-const fellText = d => d.fell.map(p => `<li>${who(P(p))}<p>war ${R[d.role[p]].n}</p></li>`).join('');
+const fellText = d => d.fell.map(p => `<li>${who(P(p))}<p>war ${wasRole(d, p)}</p></li>`).join('');
 const muted = d => d.mute && !d.out.includes(d.mute) ? d.mute : null;
 const wolfPublic = (g, d) => {
   const a = W.alive(d);
   const top = g.phase === 'night' ? `<p class="tag">Nacht ${d.round}</p><h2 class="big">Die Herde schläft</h2>${ui.tv ? '' : '<p class="lead">Augen zu, Handy umgedreht hinlegen.</p>'}`
     : g.phase === 'dawn' ? `<h2 class="big">${d.fell.length ? 'Am Morgen fehlt jemand' : 'Am Morgen sind alle da'}</h2><ul class="log">${fellText(d)}</ul>`
+    : g.phase === 'mayor' ? '<h2 class="big">Wählt euren Bürgermeister</h2><p class="lead">Bei Gleichstand gewinnt immer die Seite, für die er stimmt.</p>'
+    : g.phase === 'heir' ? '<h2 class="big">Der Bürgermeister bestimmt seinen Nachfolger</h2>'
     : g.phase === 'vote' ? '<h2 class="big">Wer ist ein Wolf?</h2><p class="lead">Diskutiert und zeigt auf drei gleichzeitig auf eine Person.</p>'
     : `<h2 class="big">${d.fell.length ? 'Die Herde hat entschieden' : 'Heute muss keiner gehen'}</h2><ul class="log">${fellText(d)}</ul>`;
-  return top + (['dawn', 'vote'].includes(g.phase) && muted(d) ? `<p class="mute">🤫 ${nm(d.mute)} ist heute stumm.</p>` : '') + (g.phase === 'dusk' && d.saved ? `<p class="mute">🐑 Der Hirte hat ${nm(d.saved)} gerettet.</p>` : '') + `<h2>Noch dabei: ${a.length}</h2><div class="chips">${a.map(p => who(P(p))).join('')}</div>` + (d.out.length ? `<h2>Raus</h2><div class="chips">${d.out.map(p => who(P(p), `<small>${R[d.role[p]].n}</small>`)).join('')}</div>` : '');
+  return top + (['dawn', 'mayor', 'heir', 'vote'].includes(g.phase) && g.d.next !== 'night' && muted(d) ? `<p class="mute">🤫 ${nm(d.mute)} ist heute stumm.</p>` : '') + (g.phase === 'dusk' && d.saved ? `<p class="mute">🐑 Der Hirte hat ${nm(d.saved)} gerettet.</p>` : '') + `<h2>Noch dabei: ${a.length}</h2><div class="chips">${a.map(p => who(P(p), mayorTag(d, p))).join('')}</div>` + (d.out.length ? `<h2>Raus</h2><div class="chips">${d.out.map(p => who(P(p), `<small>${wasRole(d, p)}</small>`)).join('')}</div>` : '');
 };
+const turnNote = d => d.newWolf ? `<p class="mute">Nur für dich: Das Vorbild des Verräters ist raus. ${nm(d.newWolf)} ist ab jetzt ein Wolf. Sag das nicht laut.</p>` : '';
 function narrator(g, d) {
   if (g.phase === 'roles') return `<p class="tag">Du bist der Erzähler</p><h2 class="big">Alle schauen ihre Rolle an</h2><p class="lead">Warte, bis alle bereit sind. Dann sollen die Handys umgedreht auf den Tisch.</p>${waiting(Object.keys(d.role))}<div class="ctl">${btn('Erste Nacht beginnen', 'wnext', '', 'main')}${abort}</div>` + castList(d);
   let h = '', c = '';
@@ -116,35 +121,41 @@ function narrator(g, d) {
     h = `<p class="tag">Nacht ${d.round} · Schritt ${d.st + 1} von ${d.steps.length}</p><h2 class="big">${s.t}</h2>${s.role ? `<p class="actor">Wach: <b>${names(holder(d, s.role))}</b></p>` : ''}${s.big ? `<div class="thumb">${s.big}</div>` : ''}${say(s.say)}<p class="todo">${s.todo}</p>${s.n ? selGrid(s.from, d) : ''}${s.end ? say(s.end) : ''}`;
     c = s.yes ? btn(s.yes, 'wnext', 'ja', 'main') + btn(s.no, 'wnext', 'nein') : `<button class="btn main" data-a="wnext" ${need && !(s.opt && !ui.sel.length) ? 'disabled' : ''}>${s.opt && !ui.sel.length ? s.opt : 'Weiter'}</button>`;
   } else if (d.simson) {
-    h = `<h2 class="big">Das letzte Urteil</h2>${say(`${nm(d.fell.find(p => d.role[p] === 'simson'))} war Richter. Richter, wen nimmst du mit dir?`)}<p class="todo">Tipp die Person an, die er wählt.</p>${selGrid(W.alive(d), d)}`;
+    h = `<h2 class="big">Das letzte Urteil</h2>${say((g.phase === 'dawn' ? 'Die Sonne geht auf. Alle öffnen die Augen. ' : '') + `${nm(d.fell.find(p => d.role[p] === 'simson'))} war Richter. Richter, wen nimmst du mit dir?`)}<p class="todo">Tipp die Person an, die er wählt.</p>${selGrid(W.alive(d), d)}`;
     c = `<button class="btn main" data-a="wnext" ${ui.sel.length !== 1 ? 'disabled' : ''}>Weiter</button>`;
   } else if (g.phase === 'dawn') {
-    h = `<h2 class="big">Der Morgen</h2>${say('Die Sonne geht auf über Bethanien. Alle öffnen die Augen. ' + (d.fell.length ? d.fell.map(p => `${nm(p)} ist nicht mehr da. ${nm(p)} war ${R[d.role[p]].n}.`).join(' ') : 'Und welch ein Wunder: Niemand fehlt!') + (muted(d) && !d.simson ? ` ${nm(d.mute)} ist verstummt und darf bis zur nächsten Nacht kein Wort sagen.` : ''))}<p class="todo">Wer raus ist, schaut ab jetzt nur noch zu und verrät nichts.</p>`;
-    c = btn('Zur Diskussion', 'wnext', '', 'main');
+    h = `<h2 class="big">Der Morgen</h2>${say((d.woke ? '' : 'Die Sonne geht auf über Bethanien. Alle öffnen die Augen. ') + (d.fell.length ? d.fell.map(p => `${nm(p)} ist nicht mehr da. ${nm(p)} war ${wasRole(d, p)}.`).join(' ') : 'Und welch ein Wunder: Niemand fehlt!') + (muted(d) && !d.simson ? ` ${nm(d.mute)} ist verstummt und darf bis zur nächsten Nacht kein Wort sagen.` : ''))}<p class="todo">Wer raus ist, schaut ab jetzt nur noch zu und verrät nichts.</p>${turnNote(d)}`;
+    c = btn('Weiter', 'wnext', '', 'main');
+  } else if (g.phase === 'mayor') {
+    h = `<h2 class="big">Bürgermeisterwahl</h2>${say('Bevor ihr abstimmt, braucht ihr einen Bürgermeister. Wer möchte, stellt sich kurz vor. Auf drei zeigen alle auf ihren Favoriten. Bei Gleichstand gewinnt ab jetzt immer die Seite des Bürgermeisters.')}<p class="todo">Tipp den Gewinner an. Bei Gleichstand wählt ihr noch einmal.</p>${selGrid(W.alive(d), d)}`;
+    c = `<button class="btn main" data-a="wnext" ${ui.sel.length !== 1 ? 'disabled' : ''}>Zum Bürgermeister ernennen</button>`;
+  } else if (g.phase === 'heir') {
+    h = `<h2 class="big">Neuer Bürgermeister</h2>${say(`${nm(d.mayor)}, du warst Bürgermeister. Wer soll dein Nachfolger sein?`)}<p class="todo">Tipp die Person an, die er bestimmt.</p>${selGrid(W.alive(d), d)}`;
+    c = `<button class="btn main" data-a="wnext" ${ui.sel.length !== 1 ? 'disabled' : ''}>Zum Bürgermeister ernennen</button>`;
   } else if (g.phase === 'vote') {
-    h = `<h2 class="big">Die Abstimmung</h2>${say('Diskutiert, wer ein Wolf ist. Auf drei zeigen alle gleichzeitig auf eine Person.')}<p class="todo">Tipp die Person mit den meisten Stimmen an. Bei Gleichstand geht keiner.${holder(d, 'hirte').length && !d.usedHirte ? ' Frag dann: „Hat der Hirte etwas dagegen?“ Er muss selbst aufstehen, verrate ihn nicht.' : ''}${holder(d, 'salomo').length ? ` Außer ${names(holder(d, 'salomo'))} hat für eine der beiden gestimmt: Die Seite des Königs gewinnt.` : ''}</p>${selGrid(W.alive(d), d)}`;
+    h = `<h2 class="big">Die Abstimmung</h2>${say('Diskutiert, wer ein Wolf ist. Auf drei zeigen alle gleichzeitig auf eine Person.')}<p class="todo">Tipp die Person mit den meisten Stimmen an. Bei Gleichstand gewinnt die Seite von Bürgermeister ${nm(d.mayor)}.${holder(d, 'hirte').length && !d.usedHirte ? ' Frag dann: „Hat der Hirte etwas dagegen?“ Er muss selbst aufstehen, verrate ihn nicht.' : ''}</p>${selGrid(W.alive(d), d)}`;
     c = `<button class="btn main" data-a="wnext">${ui.sel.length ? 'Diese Person muss gehen' : 'Keiner muss gehen'}</button>` + (ui.sel.length && holder(d, 'hirte').length && !d.usedHirte ? btn('Der Hirte rettet diese Person', 'wnext', 'hirte') : '');
   } else {
-    h = `<h2 class="big">Die Entscheidung</h2>${say(d.fell.length ? d.fell.map(p => `${nm(p)} muss gehen. ${nm(p)} war ${R[d.role[p]].n}.`).join(' ') : d.saved ? `Der Hirte hat sich für ${nm(d.saved)} eingesetzt. Alle dürfen bleiben.` : 'Heute muss niemand die Herde verlassen.')}`;
+    h = `<h2 class="big">Die Entscheidung</h2>${say(d.fell.length ? d.fell.map(p => `${nm(p)} muss gehen. ${nm(p)} war ${wasRole(d, p)}.`).join(' ') : d.saved ? `Der Hirte hat sich für ${nm(d.saved)} eingesetzt. Alle dürfen bleiben.` : 'Heute muss niemand die Herde verlassen.')}${turnNote(d)}`;
     c = btn('Nächste Nacht', 'wnext', '', 'main');
   }
   return h + `<div class="ctl">${c}${backB()}${abort}</div>` + castList(d);
 }
-const castList = d => `<button class="link" data-a="wcast">${ui.cast ? 'Rollen verstecken' : 'Wer ist was? (nur für dich)'}</button>` + (ui.cast ? `<ul class="log cast">${Object.keys(d.role).map(p => `<li class="${d.out.includes(p) ? 'gone' : ''}">${who(P(p))}<p>${R[d.role[p]].e} ${R[d.role[p]].n}${d.out.includes(p) ? ', raus' : ''}${d.pair?.includes(p) ? ', Bundesfreund' : ''}</p></li>`).join('')}</ul>` : '');
-const WIN = { herde: ['Die Herde ist gerettet!', 'Alle Wölfe sind entlarvt.'], wolf: ['Die Wölfe haben gewonnen!', 'Der Schafspelz hat gehalten. Der Verräter gewinnt mit, falls einer dabei war.'], bund: ['Der Bund hat gesiegt!', 'Zwei ungleiche Freunde haben alle überlebt.'], keiner: ['Keiner ist übrig!', 'Diese Runde gewinnt niemand.'] };
+const castList = d => `<button class="link" data-a="wcast">${ui.cast ? 'Rollen verstecken' : 'Wer ist was? (nur für dich)'}</button>` + (ui.cast ? `<ul class="log cast">${Object.keys(d.role).map(p => `<li class="${d.out.includes(p) ? 'gone' : ''}">${who(P(p))}<p>${R[d.role[p]].e} ${wasRole(d, p)}${d.mayor === p ? ', Bürgermeister' : ''}${d.idol === p ? ', Vorbild des Verräters' : ''}${d.out.includes(p) ? ', raus' : ''}${d.pair?.includes(p) ? ', Bundesfreund' : ''}</p></li>`).join('')}</ul>` : '');
+const WIN = { herde: ['Die Herde ist gerettet!', 'Alle Wölfe sind entlarvt.'], wolf: ['Die Wölfe haben gewonnen!', 'Der Schafspelz hat gehalten. '], bund: ['Der Bund hat gesiegt!', 'Zwei ungleiche Freunde haben alle überlebt.'], keiner: ['Keiner ist übrig!', 'Diese Runde gewinnt niemand.'] };
 const wolfGame = { n: 'Wolf im Schafspelz', c: 'dark', wide: true, min: 3, s: 'Werwolf mit biblischen Figuren. Handys weg, Augen zu!',
-  how: 'Unter der Herde sind Wölfe versteckt. Nachts reißen sie jemanden, tagsüber diskutiert ihr und stimmt ab, wer gehen muss. Fast jeder hat eine besondere Rolle. Der Erzähler bekommt auf seinem Handy Schritt für Schritt angezeigt, was er sagen muss. Die anderen brauchen ihr Handy nur kurz für ihre Rolle. Richtig gut ab 7 Leuten.',
+  how: 'Unter der Herde sind Wölfe versteckt. Nachts reißen sie jemanden, tagsüber diskutiert ihr und stimmt ab, wer gehen muss. Am ersten Tag wählt ihr einen Bürgermeister, dessen Seite bei Gleichstand gewinnt. Fast jeder hat eine besondere Rolle. Der Erzähler bekommt auf seinem Handy Schritt für Schritt angezeigt, was er sagen muss. Die anderen brauchen ihr Handy nur kurz für ihre Rolle. Richtig gut ab 7 Leuten.',
   init(g) { g.phase = 'setup'; g.d = { cards: W.deck(Math.max(0, players().length - 1), shuffle) }; },
   view(g) {
     const d = g.d;
     if (g.phase === 'setup') return `<h2 class="big">Wer ist der Erzähler?</h2>` + (isHost() ? `<div class="grid">${players().filter(p => !bots().some(b => b.pk === p.pk)).map(p => `<button class="pickp" data-a="wstart" data-v="${p.pk}">${face(p)}${esc(p.name)}</button>`).join('')}</div><div class="ctl">${btn('Erzähler auslosen', 'wstart', '', 'main')}</div><h2>Rollen in dieser Runde</h2><div class="chips">${d.cards.map(x => `<span>${R[x].e} ${R[x].n}</span>`).join('')}</div><div class="ctl">${btn('Rollen neu mischen', 'wmix')}${abort}</div>` : `<p class="lead">${nm(g.host)} wählt gerade aus.</p>`);
-    if (g.phase === 'end') return `<div class="reveal"><h2 class="big">${WIN[d.win][0]}</h2><p>${WIN[d.win][1]}</p></div><ul class="log">${Object.keys(d.role).map(p => `<li>${who(P(p))}<p>${R[d.role[p]].e} ${R[d.role[p]].n}</p></li>`).join('')}</ul>` + again('Neue Runde');
+    if (g.phase === 'end') return `<div class="reveal"><h2 class="big">${WIN[d.win][0]}</h2><p>${WIN[d.win][1]}</p></div><ul class="log">${Object.keys(d.role).map(p => `<li>${who(P(p))}<p>${R[d.role[p]].e} ${wasRole(d, p)}</p></li>`).join('')}</ul>` + again('Neue Runde');
     if (ui.tv) return g.phase === 'roles' ? `<h2 class="big">Schaut eure Rolle an</h2><p>${nm(g.host)} erzählt.</p>${waiting(Object.keys(d.role))}` : wolfPublic(g, d);
     if (isHost()) return narrator(g, d);
     const my = d.role[net.pk]; if (!my) return wolfPublic(g, d) + '<p class="note">Diese Runde läuft schon. Bei der nächsten bist du dabei.</p>';
     const friend = d.pair?.includes(net.pk) ? d.pair.find(p => p !== net.pk) : null, x = R[my];
     const mates = my === 'wolf' ? Object.keys(d.role).filter(p => p !== net.pk && d.role[p] === 'wolf') : [];
-    const card = hold(`<i class="re">${x.e}</i><b>${x.n}</b><p>${x.k}</p>${mates.length ? `<p>Mit dir im Rudel: ${names(mates)}</p>` : ''}${friend ? `<p>Dein Bundesfreund: ${nm(friend)}</p>` : ''}`, 'Gedrückt halten für deine Rolle') + `<div class="ctl">${btn('Meine Rolle erklären', 'sheet', 'myrole')}${btn('Alle Rollen ansehen', 'sheet', 'roles', 'ghost')}</div>`;
+    const card = hold(`<i class="re">${x.e}</i><b>${x.n}</b><p>${x.k}</p>${mates.length ? `<p>Mit dir im Rudel: ${names(mates)}</p>` : ''}${my === 'verraeter' && d.idol ? `<p>Dein Vorbild: ${nm(d.idol)}</p>` : ''}${d.turned === net.pk ? '<p>Dein Vorbild ist raus. Du bist jetzt ein Wolf!</p>' : ''}${friend ? `<p>Dein Bundesfreund: ${nm(friend)}</p>` : ''}`, 'Gedrückt halten für deine Rolle') + `<div class="ctl">${btn('Meine Rolle erklären', 'sheet', 'myrole')}${btn('Alle Rollen ansehen', 'sheet', 'roles', 'ghost')}</div>`;
     if (g.phase === 'roles') return `<h2 class="big">Deine geheime Rolle</h2>${card}${mine() ? '<p class="mine">Bereit! Handy umgedreht auf den Tisch.</p>' : btn('Ich kenne meine Rolle', 'ans', 'ok', 'main')}${waiting(Object.keys(d.role))}<p class="note">${nm(g.host)} erzählt.</p>`;
     return wolfPublic(g, d) + (d.out.includes(net.pk) ? '<p class="mine">Du bist raus. Augen auf, aber nichts verraten!</p>' : `<h2>Deine Rolle</h2>${card}`);
   } };
@@ -153,15 +164,18 @@ function wolfNext(g, v) {
   if (g.phase === 'roles') { W.startNight(d); g.phase = 'night'; return; }
   if (g.phase === 'night') {
     const s = d.steps[d.st];
-    if (s === 'jonathan') d.pair = sel; if (s === 'nathan') d.look = sel[0]; if (s === 'samariter') d.prot = sel[0]; if (s === 'wolf') d.bite = sel[0]; if (s === 'engel') d.mute = sel[0]; if (s === 'kund') { if (sel[0]) { d.kund = sel[0]; d.usedKund = true; } else d.st++; }
+    if (s === 'jonathan') d.pair = sel; if (s === 'nathan') d.look = sel[0]; if (s === 'samariter') d.prot = sel[0]; if (s === 'wolf') d.bite = sel[0]; if (s === 'engel') d.mute = sel[0]; if (s === 'verraeter') d.idol = sel[0];
     if (s === 'eliaHeal' && v === 'ja') d.heal = d.usedHeal = true; if (s === 'eliaFire' && sel[0]) { d.fire = sel[0]; d.usedFire = true; }
     if (d.st + 1 < d.steps.length) d.st++; else { W.dawn(d); g.phase = 'dawn'; } return;
   }
-  if (d.simson) { d.simson = false; W.fall(d, sel[0]); if (!W.alive(d).length) d.simson = false; return; }
-  if (g.phase === 'vote') { d.fell = []; if (v === 'hirte') { d.saved = sel[0]; d.usedHirte = true; g.phase = 'dusk'; return; } W.fall(d, sel[0]); if (!W.alive(d).length) d.simson = false; g.phase = 'dusk'; return; }
+  if (d.simson) { d.simson = false; d.woke = g.phase === 'dawn'; W.fall(d, sel[0]); if (!W.alive(d).length) d.simson = false; W.settle(d); return; }
+  if (g.phase === 'mayor') { d.mayor = sel[0]; g.phase = 'vote'; return; }
+  if (g.phase === 'heir') { d.mayor = sel[0]; if (d.next === 'night') { W.startNight(d); g.phase = 'night'; } else g.phase = 'vote'; d.next = null; return; }
+  if (g.phase === 'vote') { d.fell = []; if (v === 'hirte') { d.saved = sel[0]; d.usedHirte = true; g.phase = 'dusk'; return; } W.fall(d, sel[0]); if (!W.alive(d).length) d.simson = false; W.settle(d); g.phase = 'dusk'; return; }
   const w = W.winner(d);
   if (w) { d.win = w; g.phase = 'end'; return; }
-  if (g.phase === 'dawn') g.phase = 'vote'; else { W.startNight(d); g.phase = 'night'; }
+  if (d.mayor && d.out.includes(d.mayor)) { d.next = g.phase === 'dawn' ? 'vote' : 'night'; g.phase = 'heir'; return; }
+  if (g.phase === 'dawn') g.phase = d.mayor ? 'vote' : 'mayor'; else { W.startNight(d); g.phase = 'night'; }
 }
 
 /* ---------- Spiele ---------- */
@@ -330,8 +344,8 @@ function sheet() {
   const s = ui.sheet; if (!s) return ''; let b = '';
   if (GAMES[s]) { const x = GAMES[s], few = players().length < x.min; b = `<h2>${x.n}</h2><p>${x.how}</p>${few ? `<p class="note">Dafür braucht ihr mindestens ${x.min} Leute.</p>` : btn('Für alle starten', 'start', s, 'main')}`; }
   if (s === 'abort') b = `<h2>Spiel wirklich abbrechen?</h2><p>Die Runde ist dann für alle vorbei.</p>${btn('Ja, abbrechen', 'home', '', 'main')}`;
-  if (s === 'myrole') { const id = G().d.role?.[net.pk]; b = id ? roleSheet(id) + '<p class="note">Pass auf, dass keiner mitliest.</p>' : ''; }
-  if (s === 'roles') { const inGame = [...new Set(Object.values(G().d.role || {}))]; b = `<h2>Alle Rollen in dieser Runde</h2>${Object.keys(R).filter(x => inGame.includes(x)).map(x => `<div class="rolei"><b>${R[x].e} ${R[x].n}</b><p>${R[x].t}</p></div>`).join('')}`; }
+  if (s === 'myrole') { const id = G().d.role?.[net.pk]; b = id && G().d.turned === net.pk ? `<p class="mute">Dein Vorbild ist raus, du bist zu den Wölfen übergelaufen.</p>` + roleSheet(id) : id ? roleSheet(id) + '<p class="note">Pass auf, dass keiner mitliest.</p>' : ''; }
+  if (s === 'roles') { const inGame = [...Object.values(G().d.role || {}), ...(G().d.turned ? ['verraeter'] : [])]; b = `<h2>Alle Rollen in dieser Runde</h2>${Object.keys(R).filter(x => inGame.includes(x)).map(x => `<div class="rolei"><b>${R[x].e} ${R[x].n}</b><p>${R[x].t}</p></div>`).join('')}`; }
   if (s === 'how' && GAMES[G().game]) b = `<h2>${GAMES[G().game].n}</h2><p>${GAMES[G().game].how}</p>`;
   if (s === 'invite') b = `<h2>Freunde reinholen</h2><p>QR-Code scannen oder Link schicken. Wer sich anmeldet, ist sofort dabei.</p>${qr()}${btn('Link teilen', 'share', '', 'main')}`;
   if (s === 'tv') b = `<h2>Auf den Fernseher</h2><p>Öffne am Laptop diese Adresse und schließ ihn an den Fernseher an:</p><p class="url">${esc(link())}#TV</p>${btn('Dieses Gerät als Fernseher nutzen', 'gotv', '', 'main')}`;

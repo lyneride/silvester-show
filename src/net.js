@@ -9,7 +9,7 @@ async function stretch(text, salt, bits) {
   const k = await crypto.subtle.importKey('raw', enc.encode(text), 'PBKDF2', false, ['deriveBits']);
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 200000 }, k, bits));
 }
-export const net = { docs: new Map(), pk: null, sk: null, online: 0, onchange: () => {}, ready: null };
+export const net = { docs: new Map(), pk: null, sk: null, online: 0, onchange: () => {}, ready: null, got: new Set() };
 let key, tag, socks = [], last = {}, mine = {}, seen = new Set();
 export async function openGroup(code) {
   const b = await stretch(code, 'silvester-show-1', 512);
@@ -43,9 +43,9 @@ async function take(e) {
     const raw = unb64(e.content);
     v = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, key, raw.slice(12))));
   } catch { return; }
-  store(type, e.pubkey, e.created_at, v);
+  net.got.add(type + ':' + e.pubkey); store(type, e.pubkey, e.created_at, v);
 }
-function store(type, pk, at, v) {
+export function store(type, pk, at, v) {
   const id = type + ':' + pk, old = net.docs.get(id);
   if (old && old.at >= at) return;
   net.docs.set(id, { type, pk, at, v }); net.onchange();

@@ -1,12 +1,12 @@
 import qrcode from 'qrcode-generator';
-import { net, openGroup, deriveUser, setUser, guest, put, all } from './net.js';
+import { net, openGroup, deriveUser, setUser, guest, put, all, store } from './net.js';
 import * as C from './content.js';
 const $ = s => document.querySelector(s), app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rnd = n => Math.floor(Math.random() * n), pick = a => a[rnd(a.length)];
 const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const ls = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
-const ui = { screen: 'load', tab: 'spiele', sheet: null, err: '', busy: false, draft: {}, code: '', tv: false, lastR: null, react: null, avatar: null };
+const ui = { screen: 'load', tab: 'spiele', sheet: null, err: '', busy: false, draft: {}, code: '', tv: false, lastR: null, avatar: null };
 const FACES = ['🦊', '🐸', '🦁', '🐼', '🐙', '🦄', '🐔', '🦖', '🐝', '🦥', '🐧', '🐢', '🤖', '👽', '🤠', '🥸', '👻', '🍕', '🥑', '🌵', '🧀', '🚀', '🎩', '🪩'];
 
 /* ---------- gemeinsamer Zustand ---------- */
@@ -18,7 +18,9 @@ const P = pk => everyone().find(p => p.pk === pk) || { name: 'Jemand', face: '�
 const me = () => all('p').find(x => x.pk === net.pk)?.v;
 const isHost = () => !ui.tv && G().host === net.pk;
 function setG(fn) { const g = structuredClone(G()); if (fn(g) === false) return; g.rev++; g.ts = Date.now(); return put('g', g); }
-const setMe = fn => { const m = structuredClone(me()); fn(m); return put('p', m); };
+const setMe = fn => { const m = structuredClone(me()); fn(m); const r = put('p', m); remember(); return r; };
+// Eigenen Stand auf dem Handy merken, falls beim Neuladen das Netz schwach ist.
+const remember = () => { const x = all('p').find(y => y.pk === net.pk); if (x) ls.set('show:' + ui.code, { sk: [...net.sk], pk: net.pk, p: x.v, at: x.at }); };
 const key = (g = G()) => g.r + '/' + g.phase + (g.d.i ?? '');
 const answer = v => put('a', { k: key(), v });
 function answers() { const k = key(), o = {}; const act = players().map(p => p.pk); for (const a of all('a')) if (a.v.k === k && act.includes(a.pk)) o[a.pk] = a.v.v; return o; }
@@ -114,19 +116,19 @@ const GAMES = {
       else if (g.phase === 'slides') { if (g.d.i + 1 < g.d.f.length) g.d.i++; else { g.phase = 'rate'; delete g.d.i; } }
       else if (g.phase === 'rate') { const v = Object.entries(a).filter(([k]) => k !== g.d.x).map(([, v]) => +v); const m = v.length ? v.reduce((x, y) => x + y) / v.length : 0; g.d.avg = m.toFixed(1).replace('.', ','); g.d.pts = Math.round(m / 2); add(g, g.d.x, g.d.pts); g.phase = 'res'; }
     } },
-  bluff: { n: 'Bluff-Lexikon', c: 'blue', min: 3, s: 'Erfinde die glaubwürdigste Erklärung',
-    how: 'Es kommt ein echtes, aber seltsames Wort. Jeder erfindet eine Bedeutung. Dann sucht ihr die echte: 2 Punkte. Für jeden, der auf deine Lüge reinfällt, bekommst du 1 Punkt.',
+  bluff: { n: 'Bluff-Lexikon', c: 'blue', min: 3, s: 'Erfinde die glaubwürdigste Erklärung oder wisse es wirklich',
+    how: 'Es kommt ein echtes, aber seltsames Wort. Jeder erfindet eine Bedeutung. Dann sucht ihr die echte: 2 Punkte. Für jeden, der auf deinen Text reinfällt, bekommst du 1 Punkt. Kennst du das Wort wirklich und schreibst die richtige Bedeutung, gibt es sogar 3 Punkte. Wer dann deinen Text statt des Originals antippt, bekommt nichts.',
     init(g) { g.phase = 'write'; g.d = { q: draw(g, 'bluff', C.BLUFF.length) }; },
     view(g) {
       const h = `<p class="tag">Was bedeutet</p><h2 class="big word">${C.BLUFF[g.d.q][0]}</h2>`;
-      if (g.phase === 'write') return h + (ui.tv ? '' : mine() ? `<p class="mine">Deine Lüge: „${esc(mine())}“</p>` : area('b', 'Erfinde eine glaubwürdige Bedeutung') + btn('Lüge abgeben', 'send', 'b', 'main')) + waiting() + ctl(btn('Alle Lügen einsammeln', 'step', '', 'main'));
+      if (g.phase === 'write') return h + (ui.tv ? '' : mine() ? `<p class="mine">Dein Text: „${esc(mine())}“</p>` : area('b', 'Schreib die echte Bedeutung oder eine gute Lüge') + btn('Abgeben', 'send', 'b', 'main')) + waiting() + ctl(btn('Alle Texte einsammeln', 'step', '', 'main'));
       const m = mine();
-      if (g.phase === 'vote') return h + `<div class="opts">${g.d.o.map((o, i) => `<button data-a="ans" data-v="${i}" class="${m == i && m !== undefined ? 'on' : ''}" ${ui.tv || o.by === net.pk ? 'disabled' : ''}>${esc(o.t)}${o.by === net.pk ? '<small>Deine Lüge</small>' : ''}</button>`).join('')}</div>` + waiting() + ctl(btn('Auflösen', 'step', '', 'main'));
-      return h + `<div class="opts done">${g.d.o.map((o, i) => `<div class="${o.by ? '' : 'win'}">${esc(o.t)}<small>${o.by ? 'Gelogen von ' + esc(P(o.by).name) : 'Das stimmt!'}${g.d.v[i]?.length ? ' · getippt von ' + g.d.v[i].map(p => esc(P(p).name)).join(', ') : ''}</small></div>`).join('')}</div>` + again('Nächstes Wort');
+      if (g.phase === 'vote') return h + `<div class="opts">${g.d.o.map((o, i) => `<button data-a="ans" data-v="${i}" class="${m == i && m !== undefined ? 'on' : ''}" ${ui.tv || o.by === net.pk ? 'disabled' : ''}>${esc(o.t)}${o.by === net.pk ? '<small>Dein Text</small>' : ''}</button>`).join('')}</div>` + waiting() + ctl(btn('Auflösen', 'step', '', 'main'));
+      return h + `<div class="opts done">${g.d.o.map((o, i) => `<div class="${o.by ? o.ok ? 'knew' : '' : 'win'}">${esc(o.t)}<small>${o.by ? (o.ok ? 'Auch richtig! 3 Punkte für ' : 'Gelogen von ') + esc(P(o.by).name) : 'Das ist das Original!'}${g.d.v[i]?.length ? ' · getippt von ' + g.d.v[i].map(p => esc(P(p).name)).join(', ') : ''}</small>${o.by && isHost() ? `<button class="link" data-a="judge" data-v="${i}">${o.ok ? 'Doch nicht richtig' : 'War auch richtig (+3)'}</button>` : ''}</div>`).join('')}</div>` + again('Nächstes Wort');
     },
     step(g, a) {
-      if (g.phase === 'write') { const o = Object.entries(a).filter(([, v]) => v).map(([by, t]) => ({ by, t })); if (o.length < 2) return toast('Mindestens zwei Lügen braucht ihr.'), false; g.d.o = shuffle([...o, { by: '', t: C.BLUFF[g.d.q][1] }]); g.phase = 'vote'; }
-      else { g.d.v = {}; for (const [p, i] of Object.entries(a)) { const o = g.d.o[i]; if (!o || o.by === p) continue; (g.d.v[i] ||= []).push(p); if (o.by) add(g, o.by, 1); else add(g, p, 2); } g.phase = 'res'; }
+      if (g.phase === 'write') { const o = Object.entries(a).filter(([, v]) => v).map(([by, t]) => ({ by, t })); if (o.length < 2) return toast('Mindestens zwei Texte braucht ihr.'), false; g.d.o = shuffle([...o, { by: '', t: C.BLUFF[g.d.q][1] }]); g.phase = 'vote'; }
+      else { const ks = C.BLUFF[g.d.q][2].split(';').map(k => new RegExp(k, 'i')); g.d.o.forEach(o => { if (o.by && ks.every(k => k.test(o.t))) { o.ok = 1; add(g, o.by, 3); } }); g.d.v = {}; for (const [p, i] of Object.entries(a)) { const o = g.d.o[i]; if (!o || o.by === p) continue; (g.d.v[i] ||= []).push(p); if (o.by) add(g, o.by, 1); else add(g, p, 2); } g.phase = 'res'; }
     } },
   maulwurf: { n: 'Der Maulwurf', c: 'pink', min: 3, s: 'Einer kennt das Wort nicht',
     how: 'Alle sehen dasselbe Wort, nur der Maulwurf nicht. Reihum sagt jeder laut einen Hinweis, nicht zu deutlich. Zwei Runden, dann Abstimmung. Erwischt: 1 Punkt für alle anderen. Entkommen: 3 Punkte für den Maulwurf.',
@@ -167,14 +169,6 @@ const GAMES = {
       return h + `<div class="reveal"><strong class="mid">${g.d.ok ? 'Bestanden!' : 'Durchgefallen!'}</strong><p>${g.d.ok ? '3 Punkte.' : 'Keine Punkte, aber Respekt.'}</p></div>` + again('Nochmal drehen');
     },
     step(g, a) { const v = Object.entries(a).filter(([k]) => k !== g.d.x).map(([, v]) => +v); g.d.ok = v.length > 0 && v.reduce((x, y) => x + y, 0) * 2 >= v.length; if (g.d.ok) add(g, g.d.x, 3); g.phase = 'res'; } },
-  reaktion: { n: 'Blitzfinger', c: 'blue', min: 2, s: 'Wer tippt am schnellsten?',
-    how: 'Tippe auf Start und warte. Sobald der Bildschirm gelb wird, tipp so schnell du kannst. Zu früh heißt raus. Die ersten drei bekommen 3, 2 und 1 Punkt.',
-    init(g) { g.phase = 'run'; g.d = {}; },
-    view(g) {
-      if (g.phase === 'run') { const m = mine(), s = ui.react?.r === g.r ? ui.react.s : 'idle'; return (ui.tv ? '<h2 class="big">Finger bereit?</h2>' : m !== undefined ? `<div class="flash done"><b>${m >= 9999 ? 'Zu früh!' : m + ' ms'}</b><span>Warte auf die anderen</span></div>` : `<button class="flash ${s}" data-a="flash"><b>${{ idle: 'Start', wait: 'Warte auf Gelb …', go: 'JETZT!' }[s]}</b></button>`) + waiting() + ctl(btn('Auswerten', 'step', '', 'main')); }
-      return `<h2 class="big">Die schnellsten Finger</h2><ol class="rank">${g.d.l.map(([p, ms]) => `<li>${who(P(p))}<b>${ms >= 9999 ? 'zu früh' : ms + ' ms'}</b></li>`).join('')}</ol>` + again();
-    },
-    step(g, a) { g.d.l = Object.entries(a).sort((x, y) => x[1] - y[1]); g.d.l.filter(x => x[1] < 9999).slice(0, 3).forEach(([p], i) => add(g, p, 3 - i)); g.phase = 'res'; } },
   finale: { n: 'Mitternacht', c: 'pink', min: 1, s: 'Countdown, Siegerehrung, Feuerwerk',
     how: 'Startet am besten kurz vor zwölf: alle Handys zählen gemeinsam runter. Danach kommt die Siegerehrung.',
     init(g) { g.phase = 'count'; g.d = {}; },
@@ -232,6 +226,7 @@ const logo = `<div class="logo"><span>Die große</span><b>Silvester-<br>Show</b>
 function sheet() {
   const s = ui.sheet; if (!s) return ''; let b = '';
   if (GAMES[s]) { const x = GAMES[s], few = players().length < x.min; b = `<h2>${x.n}</h2><p>${x.how}</p>${few ? `<p class="note">Dafür braucht ihr mindestens ${x.min} Leute.</p>` : btn('Für alle starten', 'start', s, 'main')}`; }
+  if (s === 'how' && GAMES[G().game]) b = `<h2>${GAMES[G().game].n}</h2><p>${GAMES[G().game].how}</p>`;
   if (s === 'invite') b = `<h2>Freunde reinholen</h2><p>QR-Code scannen oder Link schicken. Wer sich anmeldet, ist sofort dabei.</p>${qr()}${btn('Link teilen', 'share', '', 'main')}`;
   if (s === 'tv') b = `<h2>Auf den Fernseher</h2><p>Öffne am Laptop diese Adresse und schließ ihn an den Fernseher an:</p><p class="url">${esc(link())}#TV</p>${btn('Dieses Gerät als Fernseher nutzen', 'gotv', '', 'main')}`;
   if (s === 'reveal') b = `<h2>Alle Missionen aufdecken?</h2><p>Dann sehen alle, wer was gemacht hat, und es gibt keine weiteren Missionspunkte. Das ist fürs Finale gedacht.</p>${btn('Ja, aufdecken', 'reveal', '', 'main')}`;
@@ -252,7 +247,7 @@ function page() {
   if (ui.screen === 'login') return `<main class="start">${logo}<div class="panel"><h2>Wer bist du?</h2><div class="faces" role="group" aria-label="Figur wählen">${FACES.map(f => `<button data-a="face" data-v="${f}" class="${ui.avatar === f ? 'on' : ''}" aria-pressed="${ui.avatar === f}">${f}</button>`).join('')}</div><input data-d="name" maxlength="14" autocomplete="off" placeholder="Dein Name" aria-label="Dein Name" value="${esc(ui.draft.name || '')}"><input data-d="pin" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Vier Ziffern ausdenken" aria-label="Vierstellige PIN ausdenken" value="${esc(ui.draft.pin || '')}"><p class="note">Mit Name und Ziffern kommst du auch auf einem anderen Handy wieder rein.</p>${ui.err ? `<p class="err">${ui.err}</p>` : ''}${btn(ui.busy ? 'Moment …' : 'Rein da!', 'login', '', 'main')}</div></main>`;
   if (ui.tv) return `<main class="tv ${run ? run.c : ''}">${run ? `<header><b>${run.n}</b><span data-mini></span></header><section class="stage">${run.view(g)}</section>` : `<header><b>Silvester-Show</b><span data-mini></span></header><section class="lobby"><div>${logo}<p>Mitmachen: scannen oder öffnen:<br><b>${esc(link().replace('https://', '').replace(/\/$/, ''))}</b></p>${qr()}</div><ol class="rank">${ranked().map(p => `<li>${who(p)}<b>${p.pts}</b></li>`).join('') || '<li>Noch keiner da</li>'}</ol></section>`}</main>`;
   if (g.kicked.includes(net.pk)) return `<main class="start">${logo}<div class="panel"><h2>Du bist gerade raus</h2>${btn('Wieder mitspielen', 'back', '', 'main')}</div></main>`;
-  const t = ui.tab, body = t === 'mission' ? missionView() : t === 'gebet' ? prayView() : t === 'rang' ? rankView() : run ? run.view(g) : home();
+  const t = ui.tab, body = t === 'mission' ? missionView() : t === 'gebet' ? prayView() : t === 'rang' ? rankView() : run ? run.view(g) + (run.how ? '<button class="link rules" data-a="sheet" data-v="how">So geht das Spiel</button>' : '') : home();
   const tab = (k, l, n = '') => `<button data-a="tab" data-v="${k}" class="${t === k ? 'on' : ''}" ${t === k ? 'aria-current="page"' : ''}>${l}${n}</button>`;
   return `<header class="top"><b>${t === 'spiele' && run ? run.n : 'Silvester-Show'}</b><span class="${net.online ? '' : 'off'}">${net.online ? '<span data-mini></span>' : 'Verbinde …'}</span></header><main class="${t === 'spiele' && run ? 'stage ' + run.c : ''}">${body}</main><nav>${tab('spiele', run ? 'Läuft' : 'Spiele')}${tab('mission', 'Mission')}${tab('gebet', 'Gebet')}${tab('rang', 'Rangliste')}</nav>${sheet()}`;
 }
@@ -261,7 +256,7 @@ let lastHtml = '', queued = false, holding = false;
 function render() { if (!queued) { queued = true; setTimeout(paint, 30); } }
 function paint() {
   queued = false; runBots(G()); if (holding) return; const g = G();
-  if (ui.screen === 'app' && g.r !== ui.lastR) { if (ui.lastR !== null || g.game !== 'home') { ui.tab = 'spiele'; ui.sheet = null; if (g.game !== 'home') navigator.vibrate?.(80); if (g.game === 'rad' && g.phase === 'do') startSpin(g); } ui.lastR = g.r; ui.react = null; ui.draft.w = ui.draft.b = ''; }
+  if (ui.screen === 'app' && g.r !== ui.lastR) { if (ui.lastR !== null || g.game !== 'home') { ui.tab = 'spiele'; ui.sheet = null; if (g.game !== 'home') navigator.vibrate?.(80); if (g.game === 'rad' && g.phase === 'do') startSpin(g); } ui.lastR = g.r; ui.draft.w = ui.draft.b = ''; }
   const h = page(); if (h === lastHtml) return; lastHtml = h;
   const f = document.activeElement?.dataset?.d, pos = document.activeElement?.selectionStart, sc = document.scrollingElement.scrollTop, k = ui.screen + ui.tab + key(g);
   app.innerHTML = h;
@@ -312,7 +307,6 @@ function botMove(g, b) {
   if (g.game === 'stuhl' && f === 'vote') return String(rnd(2));
   if (g.game === 'karaoke' && f === 'rate' && g.d.x !== b.pk) return String(4 + rnd(7));
   if (g.game === 'rad' && f === 'do' && g.d.x !== b.pk) return '1';
-  if (g.game === 'reaktion' && f === 'run') return 280 + rnd(350);
   if (['wer', 'maulwurf'].includes(g.game) && f === 'vote' || g.game === 'werwars' && f === 'guess') return pick(o).pk;
 }
 function runBots(g) {
@@ -332,7 +326,7 @@ async function enter(code, tv) {
   await openGroup(code); await net.ready;
   if (tv) { setUser(guest()); ui.screen = 'app'; ui.lastR = G().r; return render(); }
   const s = ls.get('show:' + code);
-  if (s) { setUser({ sk: Uint8Array.from(s.sk), pk: s.pk }); if (me()) { ui.screen = 'app'; renew(); return render(); } if (s.p) { ui.screen = 'app'; await put('p', s.p); renew(); return render(); } }
+  if (s) { setUser({ sk: Uint8Array.from(s.sk), pk: s.pk }); if (s.p) store('p', s.pk, s.at || 1, s.p); if (me()) { ui.screen = 'app'; if (net.online && !net.got.has('p:' + net.pk)) put('p', me()); renew(); remember(); return render(); } }
   ui.avatar = pick(FACES); ui.screen = 'login'; render();
 }
 
@@ -341,11 +335,12 @@ const A = {
   async login() {
     const name = (ui.draft.name || '').trim(), pin = ui.draft.pin || ''; if (ui.busy) return;
     if (name.length < 2) return void (ui.err = 'Gib deinen Namen ein, mindestens zwei Buchstaben.'); if (!/^\d{4}$/.test(pin)) return void (ui.err = 'Denk dir genau vier Ziffern aus.');
+    if (!net.online) return void (ui.err = 'Gerade keine Verbindung. Prüf dein Internet und versuch es gleich nochmal.');
     ui.busy = true; ui.err = ''; render(); beep(660, .05); const u = await deriveUser(name, pin); ui.busy = false;
     const same = everyone().find(p => p.name.toLowerCase() === name.toLowerCase());
     if (same && same.pk !== u.pk) { ui.err = `${esc(name)} gibt es hier schon. Falls du das bist, stimmen die Ziffern nicht. Sonst nimm einen Spitznamen.`; return render(); }
     setUser(u); const fresh = !me(); if (fresh) { const m = { name, face: ui.avatar, missions: [] }; drawMission(m); await put('p', m); } else renew();
-    ls.set('show:' + ui.code, { sk: [...u.sk], pk: u.pk, p: me() }); ui.screen = 'app'; ui.tab = fresh ? 'mission' : 'spiele'; ui.lastR = fresh ? G().r : null; render();
+    remember(); ui.screen = 'app'; ui.tab = fresh ? 'mission' : 'spiele'; ui.lastR = fresh ? G().r : null; render();
   },
   logout() { try { localStorage.removeItem('show:' + ui.code); } catch {} location.reload(); },
   tab(v) { ui.tab = v; ui.sheet = null; }, sheet(v) { ui.sheet = v; }, close() { ui.sheet = null; },
@@ -358,13 +353,9 @@ const A = {
   ans(v) { answer(v); beep(520, .04); },
   send(id) { const t = (ui.draft[id] || '').trim(); if (!t) return toast('Schreib erst etwas rein.'); ui.draft[id] = ''; answer(t); },
   pass() { const b = bomb; if (!b) return; setG(g => { if (g.phase !== 'tick' || g.d.x !== net.pk) return false; g.d.left = Math.max(1, b.left - (Date.now() - b.t0)); const o = players().filter(p => p.pk !== net.pk); g.d.x = pick(o).pk; }); },
-  flash() {
-    const r = G().r, s = ui.react?.r === r ? ui.react : null;
-    if (!s) { const z = ui.react = { r, s: 'wait' }; z.t = setTimeout(() => { z.s = 'go'; paint(); requestAnimationFrame(() => z.t0 = performance.now()); }, 1500 + rnd(3500)); }
-    else if (s.s === 'wait') { clearTimeout(s.t); s.s = 'done'; answer(9999); } else if (s.s === 'go') { s.s = 'done'; answer(Math.max(1, Math.round(performance.now() - (s.t0 || performance.now())))); }
-  },
   mstep() { let f; setMe(m => { const x = m.missions.find(y => y.s === 'open'); if (full(x)) return; x.c = (x.c || 0) + 1; f = full(x); }); if (f) { toast('Mission erfüllt! 5 Punkte extra.'); fireworks(2500); } },
   mback() { setMe(m => { const x = m.missions.find(y => y.s === 'open'); x.c = Math.max(0, (x.c || 0) - 1); }); },
+  judge(i) { setG(g => { const o = g.phase === 'res' && g.game === 'bluff' && g.d.o[i]; if (!o || !o.by) return false; o.ok = o.ok ? 0 : 1; add(g, o.by, o.ok ? 3 : -3); }); },
   endtest() { ui.sheet = null; const out = bots().map(b => b.pk); setG(g => { g.kicked = [...new Set([...g.kicked, ...out])]; g.scores = {}; g.used = {}; g.reveal = false; g.game = 'home'; g.phase = ''; g.d = {}; g.r = Date.now().toString(36); }); setMe(m => { m.missions = []; drawMission(m); }); toast('Alles auf Anfang. Die Party kann losgehen.'); },
   twin(v) { ui.sheet = null; setMe(m => { m.missions.find(y => y.s === 'open').d = v; }); toast('Tipp gespeichert.'); },
   wish() { const t = (ui.draft.g || '').trim(); ui.editG = false; put('b', { t }); toast(t ? 'Dein Anliegen ist drin.' : 'Dein Anliegen ist gelöscht.'); },
@@ -379,9 +370,8 @@ const A = {
   async share() { const d = { title: 'Silvester-Show', text: 'Komm in unsere Silvester-Show:', url: link() }; try { if (navigator.share) await navigator.share(d); else { await navigator.clipboard.writeText(d.url); toast('Link kopiert'); } } catch {} },
   gotv() { location.hash = 'TV'; location.reload(); }
 };
-document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled || b.dataset.a === 'flash') return; A[b.dataset.a](b.dataset.v); render(); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; A[b.dataset.a](b.dataset.v); render(); });
 document.addEventListener('pointerdown', e => {
-  if (e.target.closest('[data-a=flash]')) { e.preventDefault(); A.flash(); render(); }
   const h = e.target.closest('[data-hold]'); if (h) { holding = true; h.classList.add('open'); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet) { ui.sheet = null; render(); } if ((e.key === ' ' || e.key === 'Enter') && e.target.matches?.('[data-hold]')) { e.preventDefault(); e.target.classList.toggle('open'); } if (e.key === 'Enter' && e.target.matches?.('.panel input')) (A.login(), render()); });

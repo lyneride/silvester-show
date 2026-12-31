@@ -68,14 +68,15 @@ export const STUHL = [
   ['Döner', 'Burger'], ['Silvester groß feiern', 'Silvester um 22 Uhr schlafen'], ['Camping', 'Hotel']
 ];
 
+// [Wort, Bedeutung, Stichworte]: Enthält eine Antwort aus jeder Gruppe (;) ein Stichwort, gilt sie als richtig.
 export const BLUFF = [
-  ['Agraffe', 'Der Drahtkorb auf dem Sektkorken'], ['Petrichor', 'Der Geruch von Regen auf trockener Erde'], ['Philtrum', 'Die Rinne zwischen Nase und Oberlippe'],
-  ['Borborygmus', 'Das Knurren im Bauch'], ['Interrobang', 'Ein Satzzeichen aus Frage- und Ausrufezeichen'], ['Lunula', 'Der helle Halbmond am Fingernagel'],
-  ['Defenestration', 'Jemanden aus dem Fenster werfen'], ['Vexillologie', 'Die Lehre von den Flaggen'], ['Kampanologie', 'Die Lehre von den Glocken'],
-  ['Singultus', 'Schluckauf'], ['Horripilation', 'Gänsehaut'], ['Kakapo', 'Ein Papagei, der nicht fliegen kann'], ['Zymologie', 'Die Lehre von der Gärung'],
-  ['Arachibutyrophobie', 'Die Angst, dass Erdnussbutter am Gaumen klebt'], ['Triskaidekaphobie', 'Die Angst vor der Zahl 13'], ['Gnomon', 'Der Schattenstab einer Sonnenuhr'],
-  ['Glabella', 'Die Stelle zwischen den Augenbrauen'], ['Rhinotillexomanie', 'Zwanghaftes Nasebohren'], ['Omphaloskepsis', 'Das Betrachten des eigenen Bauchnabels'],
-  ['Sternutation', 'Niesen'], ['Bruxismus', 'Zähneknirschen'], ['Quokka', 'Ein kleines Känguru aus Australien'], ['Pandikulation', 'Das Räkeln und Strecken beim Gähnen']
+  ['Agraffe', 'Der Drahtkorb auf dem Sektkorken', 'draht|metall|bügel|korb|körb;sekt|champ|korken|flasche'], ['Petrichor', 'Der Geruch von Regen auf trockener Erde', 'geruch|duft|riech;regen'], ['Philtrum', 'Die Rinne zwischen Nase und Oberlippe', 'nase;lippe|mund'],
+  ['Borborygmus', 'Das Knurren im Bauch', 'bauch|magen|darm;knurr|geräusch|grummel|gluck|rumor'], ['Interrobang', 'Ein Satzzeichen aus Frage- und Ausrufezeichen', 'frage;ausruf'], ['Lunula', 'Der helle Halbmond am Fingernagel', 'nagel;mond|weiß|hell'],
+  ['Defenestration', 'Jemanden aus dem Fenster werfen', 'fenster;werf|wurf|sturz|stürz|schmei'], ['Vexillologie', 'Die Lehre von den Flaggen', 'flagge|fahne'], ['Kampanologie', 'Die Lehre von den Glocken', 'glocke'],
+  ['Singultus', 'Schluckauf', 'schluckauf|hicks'], ['Horripilation', 'Gänsehaut', 'gänsehaut'], ['Kakapo', 'Ein Papagei, der nicht fliegen kann', 'papagei'], ['Zymologie', 'Die Lehre von der Gärung', 'gärung|gären|fermentation|fermentier'],
+  ['Arachibutyrophobie', 'Die Angst, dass Erdnussbutter am Gaumen klebt', 'erdnuss;gaumen|kleb|mund'], ['Triskaidekaphobie', 'Die Angst vor der Zahl 13', 'angst|furcht|phobie;13|dreizehn'], ['Gnomon', 'Der Schattenstab einer Sonnenuhr', 'sonnenuhr'],
+  ['Glabella', 'Die Stelle zwischen den Augenbrauen', 'zwischen;augenbraue|brauen'], ['Rhinotillexomanie', 'Zwanghaftes Nasebohren', 'nase|popel;bohr|popel'], ['Omphaloskepsis', 'Das Betrachten des eigenen Bauchnabels', 'nabel'],
+  ['Sternutation', 'Niesen', 'nies'], ['Bruxismus', 'Zähneknirschen', 'zähne|zahn;knirsch|press'], ['Quokka', 'Ein kleines Känguru aus Australien', 'känguru|kängeru|beuteltier'], ['Pandikulation', 'Das Räkeln und Strecken beim Gähnen', 'streck|räkel']
 ];
 
 export const WOERTER = [

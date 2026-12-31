@@ -1,0 +1,333 @@
+import qrcode from 'qrcode-generator';
+import { net, openGroup, deriveUser, setUser, guest, put, all } from './net.js';
+import * as C from './content.js';
+const $ = s => document.querySelector(s), app = $('#app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rnd = n => Math.floor(Math.random() * n), pick = a => a[rnd(a.length)];
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const ls = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+const ui = { screen: 'start', tab: 'spiele', sheet: null, err: '', busy: false, draft: {}, code: '', tv: false, lastR: null, react: null, avatar: null };
+const FACES = ['🦊', '🐸', '🦁', '🐼', '🐙', '🦄', '🐔', '🦖', '🐝', '🦥', '🐧', '🐢', '🤖', '👽', '🤠', '🥸', '👻', '🍕', '🥑', '🌵', '🧀', '🚀', '🎩', '🪩'];
+
+/* ---------- gemeinsamer Zustand ---------- */
+const G0 = { rev: 0, r: '', game: 'home', phase: '', host: '', d: {}, scores: {}, used: {}, kicked: [], reveal: false };
+function G() { let b = G0; for (const x of all('g')) if (x.v.rev > b.rev || (x.v.rev === b.rev && (x.v.ts || 0) > (b.ts || 0))) b = x.v; return b; }
+const everyone = () => all('p').map(x => ({ pk: x.pk, ...x.v }));
+const players = () => { const k = G().kicked; return everyone().filter(p => !k.includes(p.pk)).sort((a, b) => a.name.localeCompare(b.name)); };
+const P = pk => everyone().find(p => p.pk === pk) || { name: 'Jemand', face: '❔', missions: [] };
+const me = () => all('p').find(x => x.pk === net.pk)?.v;
+const isHost = () => !ui.tv && G().host === net.pk;
+function setG(fn) { const g = structuredClone(G()); if (fn(g) === false) return; g.rev++; g.ts = Date.now(); return put('g', g); }
+const setMe = fn => { const m = structuredClone(me()); fn(m); return put('p', m); };
+const key = (g = G()) => g.r + '/' + g.phase + (g.d.i ?? '');
+const answer = v => put('a', { k: key(), v });
+function answers() { const k = key(), o = {}; const act = players().map(p => p.pk); for (const a of all('a')) if (a.v.k === k && act.includes(a.pk)) o[a.pk] = a.v.v; return o; }
+const mine = () => answers()[net.pk];
+function draw(g, name, len) { let u = g.used[name] || []; if (u.length >= len) u = []; let i; do i = rnd(len); while (u.includes(i)); g.used[name] = [...u, i]; return i; }
+const add = (g, pk, n) => { g.scores[pk] = (g.scores[pk] || 0) + n; };
+const tally = (o) => { const c = {}; Object.values(o).forEach(v => c[v] = (c[v] || 0) + 1); return c; };
+function score(pk) {
+  let s = G().scores[pk] || 0;
+  for (const p of players()) for (const m of p.missions || []) { if (p.pk === pk && m.s === 'done') s += 3; if (m.s === 'caught' && m.by === pk) s += 2; }
+  return s;
+}
+
+/* ---------- Bausteine ---------- */
+const who = (p, extra = '') => `<span class="who"><i>${esc(p.face)}</i><b>${esc(p.name)}</b>${extra}</span>`;
+const btn = (label, a, v = '', cls = '') => `<button class="btn ${cls}" data-a="${a}" data-v="${esc(v)}">${label}</button>`;
+const choose = (list, sel, dis = {}) => `<div class="grid">${list.map(p => `<button class="pickp ${sel === p.pk ? 'on' : ''}" data-a="ans" data-v="${p.pk}" aria-pressed="${sel === p.pk}" ${dis[p.pk] ? 'disabled' : ''}><i>${esc(p.face)}</i>${esc(p.name)}</button>`).join('')}</div>`;
+function waiting(ids = players().map(p => p.pk)) {
+  const a = answers(), miss = ids.filter(i => !(i in a));
+  return `<p class="wait">${miss.length ? `${ids.length - miss.length} von ${ids.length} fertig. Es fehlen: ${miss.map(i => esc(P(i).name)).join(', ')}` : 'Alle sind fertig!'}</p>`;
+}
+const ctl = (...b) => ui.tv ? '' : isHost() ? `<div class="ctl">${b.join('')}</div>` : `<p class="lead">${esc(P(G().host).name)} leitet diese Runde. <button class="link" data-a="takeover">Übernehmen</button></p>`;
+const again = (l = 'Nächste Runde') => ctl(btn(l, 'next', '', 'main'), btn('Zurück zu den Spielen', 'home', '', 'ghost'));
+const voteBar = (label, n, max, win) => `<div class="vb ${win ? 'win' : ''}"><span>${label}</span><em style="--w:${max ? n / max * 100 : 0}%"></em><b>${n}</b></div>`;
+const hold = (inner, label = 'Gedrückt halten zum Anschauen') => `<div class="hold" data-hold tabindex="0" role="button" aria-label="${label}"><div class="cover"><b>Streng geheim</b><span>${label}</span></div><div class="secret">${inner}</div></div>`;
+const area = (id, ph, max = 90) => `<textarea data-d="${id}" maxlength="${max}" rows="2" placeholder="${ph}" aria-label="${ph}">${esc(ui.draft[id] || '')}</textarea>`;
+const audience = x => players().filter(p => p.pk !== x).map(p => p.pk);
+
+/* ---------- Folien ---------- */
+function folie(f) {
+  let b = '';
+  if (f.k === 'bar') b = `<div class="bars">${f.d.map(([l, v]) => `<div><em style="height:${v}%"></em><span>${l}</span></div>`).join('')}</div>`;
+  if (f.k === 'pie') { let a = 0; const cs = ['#e4312b', '#ffc21a', '#0b8074']; b = `<div class="pie"><i style="background:conic-gradient(${f.d.map(([, v], i) => { const s = a; a += v; return `${cs[i]} ${s}% ${a}%`; }).join(',')})"></i><ul>${f.d.map(([l, v], i) => `<li><u style="background:${cs[i]}"></u>${l} (${v} %)</li>`).join('')}</ul></div>`; }
+  if (f.k === 'line') b = `<div class="linec"><svg viewBox="0 0 200 100" role="img" aria-label="${f.t}"><path d="M10 4V92H196" fill="none" stroke="#1b1840" stroke-width="2"/><polyline points="${f.p.map((v, i) => `${16 + i * 34},${90 - v * .85}`).join(' ')}" fill="none" stroke="#e4312b" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/></svg><p>${f.y} ↑ &nbsp; ${f.x} →</p></div>`;
+  if (f.k === 'num') b = `<div class="num"><b>${f.n}</b><span>${f.s}</span></div>`;
+  if (f.k === 'quote') return `<div class="slide q"><h3>${f.t}</h3><span>${f.s}</span></div>`;
+  if (f.k === 'list') b = `<ol>${f.d.map(x => `<li>${x}</li>`).join('')}</ol>`;
+  if (f.k === 'pair') b = `<div class="pair"><i>${f.a}</i><i>${f.b}</i></div>`;
+  if (f.k === 'pic') b = `<div class="pic">${f.e}</div>`;
+  if (f.k === 'flow') b = `<div class="flow">${f.d.map(x => `<span>${x}</span>`).join('<b>→</b>')}</div>`;
+  return `<div class="slide"><h3>${f.t}</h3>${b}</div>`;
+}
+
+/* ---------- Spiele ---------- */
+const GAMES = {
+  wer: { n: 'Wer von uns …?', c: 'red', min: 3, s: 'Jahresrückblick und Prognose für 2027',
+    how: 'Eine Frage, alle stimmen heimlich ab. Wer mit der Mehrheit stimmt, bekommt 1 Punkt.',
+    init(g) { g.phase = 'vote'; g.d = { q: draw(g, 'wer', C.WER.length) }; },
+    view(g) {
+      const q = `<h2 class="big">${C.WER[g.d.q]}</h2>`;
+      if (g.phase === 'vote') return q + (ui.tv ? '' : choose(players(), mine())) + waiting() + ctl(btn('Auflösen', 'step', '', 'main'));
+      const c = g.d.c, m = Math.max(0, ...Object.values(c));
+      return q + `<div class="res">${Object.entries(c).sort((a, b) => b[1] - a[1]).map(([k, n]) => voteBar(who(P(k)), n, m, n === m)).join('') || '<p>Keiner hat abgestimmt.</p>'}</div>` + again('Nächste Frage');
+    },
+    step(g, a) { g.d.c = tally(a); const m = Math.max(0, ...Object.values(g.d.c)); for (const [pk, v] of Object.entries(a)) if (g.d.c[v] === m) add(g, pk, 1); g.phase = 'res'; } },
+  werwars: { n: 'Wer war’s?', c: 'teal', min: 3, s: 'Eure Geständnisse zu 2026',
+    how: 'Alle schreiben anonym etwas zum selben Thema. Dann ratet ihr bei jedem Text, von wem er ist. Richtig geraten: 1 Punkt. Bleibst du unerkannt: 2 Punkte.',
+    init(g) { g.phase = 'write'; g.d = { q: draw(g, 'werwars', C.WERWARS.length) }; },
+    view(g) {
+      const t = `<p class="tag">Thema</p><h2 class="big">${C.WERWARS[g.d.q]}</h2>`;
+      if (g.phase === 'write') return t + (ui.tv ? '' : mine() ? `<p class="mine">Dein Text: „${esc(mine())}“</p>` : area('w', 'Schreib’s ehrlich auf') + btn('Abschicken', 'send', 'w', 'main')) + waiting() + ctl(btn('Alle Texte einsammeln', 'step', '', 'main'));
+      const x = g.d.t[g.d.i]; const h = `<p class="tag">${C.WERWARS[g.d.q]} · ${g.d.i + 1} von ${g.d.t.length}</p><blockquote>${esc(x.t)}</blockquote>`;
+      if (g.phase === 'guess') return h + (ui.tv ? '' : x.by === net.pk ? '<p class="mine">Das ist deiner. Bleib unauffällig und tipp irgendwen an.</p>' + choose(players(), mine()) : choose(players(), mine())) + waiting() + ctl(btn('Auflösen', 'step', '', 'main'));
+      return h + `<div class="reveal">${who(P(x.by))}<p>${g.d.ok.length ? 'Erkannt von ' + g.d.ok.map(p => esc(P(p).name)).join(', ') : 'Unerkannt geblieben! 2 Punkte.'}</p></div>` + (g.d.i + 1 < g.d.t.length ? ctl(btn('Nächster Text', 'step', '', 'main')) : again('Neues Thema'));
+    },
+    step(g, a) {
+      if (g.phase === 'write') { const t = Object.entries(a).filter(([, v]) => v).map(([by, t]) => ({ by, t })); if (t.length < 2) return toast('Mindestens zwei Texte braucht ihr.'), false; g.d.t = shuffle(t); g.d.i = 0; g.phase = 'guess'; }
+      else if (g.phase === 'guess') { const x = g.d.t[g.d.i]; g.d.ok = Object.keys(a).filter(p => p !== x.by && a[p] === x.by); g.d.ok.forEach(p => add(g, p, 1)); if (!g.d.ok.length) add(g, x.by, 2); g.phase = 'ok'; }
+      else { g.d.i++; g.phase = 'guess'; }
+    } },
+  karaoke: { n: 'PowerPoint-Karaoke', c: 'yellow', min: 2, s: 'Vortrag halten, ohne die Folien zu kennen',
+    how: 'Eine Person hält einen todernsten Vortrag zu sechs Folien, die sie noch nie gesehen hat. Danach geben alle 1 bis 10 Punkte. Am Fernseher am besten.',
+    init(g) { g.phase = 'pick'; g.d = {}; },
+    view(g) {
+      if (g.phase === 'pick') return `<h2 class="big">Wer hält den Vortrag?</h2>` + (isHost() ? `<div class="grid">${players().map(p => `<button class="pickp" data-a="speaker" data-v="${p.pk}"><i>${esc(p.face)}</i>${esc(p.name)}</button>`).join('')}</div>` : '') + ctl(btn('Zufällig auslosen', 'speaker', '', 'main'));
+      const sp = P(g.d.x), all6 = g.d.f.map(i => i < 0 ? C.SCHLUSS[-i - 1] : C.FOLIEN[i]);
+      if (g.phase === 'title') return `<div class="slide title"><span>Ein Vortrag von ${esc(sp.name)}</span><h3>${C.VORTRAG[g.d.q]}</h3></div>` + drv(g, 'Vortrag starten');
+      if (g.phase === 'slides') return folie(all6[g.d.i]) + `<p class="tag">Folie ${g.d.i + 1} von ${all6.length} · ${esc(sp.name)} trägt vor</p>` + drv(g, g.d.i + 1 < all6.length ? 'Nächste Folie' : 'Vortrag beenden');
+      const h = `<p class="tag">${C.VORTRAG[g.d.q]}</p>`;
+      if (g.phase === 'rate') return h + `<h2 class="big">Wie gut war ${esc(sp.name)}?</h2>` + (ui.tv ? '' : g.d.x === net.pk ? '<p class="mine">Verbeugen und hoffen.</p>' : `<div class="nums">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button data-a="ans" data-v="${n}" class="${mine() == n ? 'on' : ''}" aria-pressed="${mine() == n}">${n}</button>`).join('')}</div>`) + waiting(audience(g.d.x)) + ctl(btn('Wertung zeigen', 'step', '', 'main'));
+      return h + `<div class="reveal"><strong class="huge">${g.d.avg}</strong>${who(sp)}<p>Durchschnitt der Jury. ${g.d.pts} Punkte gehen aufs Konto.</p></div>` + again('Nächster Vortrag');
+    },
+    step(g, a) {
+      if (g.phase === 'title') { g.phase = 'slides'; g.d.i = 0; }
+      else if (g.phase === 'slides') { if (g.d.i + 1 < g.d.f.length) g.d.i++; else { g.phase = 'rate'; delete g.d.i; } }
+      else if (g.phase === 'rate') { const v = Object.entries(a).filter(([k]) => k !== g.d.x).map(([, v]) => +v); const m = v.length ? v.reduce((x, y) => x + y) / v.length : 0; g.d.avg = m.toFixed(1).replace('.', ','); g.d.pts = Math.round(m / 2); add(g, g.d.x, g.d.pts); g.phase = 'res'; }
+    } },
+  bluff: { n: 'Bluff-Lexikon', c: 'blue', min: 3, s: 'Erfinde die glaubwürdigste Erklärung',
+    how: 'Es kommt ein echtes, aber seltsames Wort. Jeder erfindet eine Bedeutung. Dann sucht ihr die echte: 2 Punkte. Für jeden, der auf deine Lüge reinfällt, bekommst du 1 Punkt.',
+    init(g) { g.phase = 'write'; g.d = { q: draw(g, 'bluff', C.BLUFF.length) }; },
+    view(g) {
+      const h = `<p class="tag">Was bedeutet</p><h2 class="big word">${C.BLUFF[g.d.q][0]}</h2>`;
+      if (g.phase === 'write') return h + (ui.tv ? '' : mine() ? `<p class="mine">Deine Lüge: „${esc(mine())}“</p>` : area('b', 'Erfinde eine glaubwürdige Bedeutung') + btn('Lüge abgeben', 'send', 'b', 'main')) + waiting() + ctl(btn('Alle Lügen einsammeln', 'step', '', 'main'));
+      const m = mine();
+      if (g.phase === 'vote') return h + `<div class="opts">${g.d.o.map((o, i) => `<button data-a="ans" data-v="${i}" class="${m == i && m !== undefined ? 'on' : ''}" ${ui.tv || o.by === net.pk ? 'disabled' : ''}>${esc(o.t)}${o.by === net.pk ? '<small>Deine Lüge</small>' : ''}</button>`).join('')}</div>` + waiting() + ctl(btn('Auflösen', 'step', '', 'main'));
+      return h + `<div class="opts done">${g.d.o.map((o, i) => `<div class="${o.by ? '' : 'win'}">${esc(o.t)}<small>${o.by ? 'Gelogen von ' + esc(P(o.by).name) : 'Das stimmt!'}${g.d.v[i]?.length ? ' · getippt von ' + g.d.v[i].map(p => esc(P(p).name)).join(', ') : ''}</small></div>`).join('')}</div>` + again('Nächstes Wort');
+    },
+    step(g, a) {
+      if (g.phase === 'write') { const o = Object.entries(a).filter(([, v]) => v).map(([by, t]) => ({ by, t })); if (o.length < 2) return toast('Mindestens zwei Lügen braucht ihr.'), false; g.d.o = shuffle([...o, { by: '', t: C.BLUFF[g.d.q][1] }]); g.phase = 'vote'; }
+      else { g.d.v = {}; for (const [p, i] of Object.entries(a)) { const o = g.d.o[i]; if (!o || o.by === p) continue; (g.d.v[i] ||= []).push(p); if (o.by) add(g, o.by, 1); else add(g, p, 2); } g.phase = 'res'; }
+    } },
+  maulwurf: { n: 'Der Maulwurf', c: 'pink', min: 3, s: 'Einer kennt das Wort nicht',
+    how: 'Alle sehen dasselbe Wort, nur der Maulwurf nicht. Reihum sagt jeder laut einen Hinweis, nicht zu deutlich. Zwei Runden, dann Abstimmung. Erwischt: 1 Punkt für alle anderen. Entkommen: 3 Punkte für den Maulwurf.',
+    init(g) { const p = players(); g.phase = 'word'; g.d = { q: draw(g, 'maulwurf', C.WOERTER.length), x: pick(p).pk, s: pick(p).pk }; },
+    view(g) {
+      const [cat, w] = C.WOERTER[g.d.q];
+      if (g.phase === 'word') return `<h2 class="big">Kategorie: ${cat}</h2>` + (ui.tv ? '' : hold(g.d.x === net.pk ? `<b>Du bist der Maulwurf</b><p>Kategorie: ${cat}. Bluff dich durch!</p>` : `<b>${w}</b><p>Verrat es nicht zu deutlich.</p>`)) + `<p class="lead">${esc(P(g.d.s).name)} fängt mit dem ersten Hinweis an.</p>` + ctl(btn('Zur Abstimmung', 'step', '', 'main'));
+      if (g.phase === 'vote') return `<h2 class="big">Wer ist der Maulwurf?</h2>` + (ui.tv ? '' : choose(players(), mine(), { [net.pk]: 1 })) + waiting() + ctl(btn('Auflösen', 'step', '', 'main'));
+      return `<div class="reveal">${who(P(g.d.x))}<h2 class="big">${g.d.hit ? 'Erwischt!' : 'Entkommen!'}</h2><p>Das Wort war „${w}“. ${g.d.hit ? 'Alle anderen bekommen 1 Punkt.' : '3 Punkte für den Maulwurf.'}</p></div>` + again();
+    },
+    step(g, a) { if (g.phase === 'word') g.phase = 'vote'; else { const c = tally(a), m = Math.max(0, ...Object.values(c)), top = Object.keys(c).filter(k => c[k] === m); g.d.hit = top.length === 1 && top[0] === g.d.x; if (g.d.hit) players().forEach(p => p.pk !== g.d.x && add(g, p.pk, 1)); else add(g, g.d.x, 3); g.phase = 'res'; } } },
+  stuhl: { n: 'Heißer Stuhl', c: 'teal', min: 2, s: 'Wie gut kennt ihr euch?',
+    how: 'Eine Person sitzt auf dem heißen Stuhl und entscheidet heimlich zwischen zwei Dingen. Alle anderen raten, was sie nimmt. Richtig: 1 Punkt.',
+    init(g) { const p = players(); const last = g.d.x; g.phase = 'vote'; g.d = { q: draw(g, 'stuhl', C.STUHL.length), x: pick(p.filter(y => y.pk !== last)).pk }; },
+    view(g) {
+      const o = C.STUHL[g.d.q], x = P(g.d.x), m = mine();
+      const h = `<p class="tag">Auf dem heißen Stuhl</p>${who(x)}<h2 class="big">${g.d.x === net.pk ? 'Was nimmst du?' : `Was nimmt ${esc(x.name)}?`}</h2>`;
+      if (g.phase === 'vote') return h + `<div class="duel">${o.map((t, i) => `<button data-a="ans" data-v="${i}" class="${m == i && m !== undefined ? 'on' : ''}" ${ui.tv ? 'disabled' : ''}>${t}</button>`).join('<span>oder</span>')}</div>` + waiting() + ctl(btn('Auflösen', 'step', '', 'main'));
+      return h + `<div class="reveal"><strong class="mid">${o[g.d.w]}</strong><p>${g.d.ok.length ? 'Gewusst: ' + g.d.ok.map(p => esc(P(p).name)).join(', ') : 'Keiner hat’s gewusst. Kennt ihr euch überhaupt?'}</p></div>` + again('Nächste Person');
+    },
+    step(g, a) { if (!(g.d.x in a)) return toast(`${P(g.d.x).name} muss noch antworten.`), false; g.d.w = +a[g.d.x]; g.d.ok = Object.keys(a).filter(p => p !== g.d.x && +a[p] === g.d.w); g.d.ok.forEach(p => add(g, p, 1)); g.phase = 'res'; } },
+  bombe: { n: 'Die Bombe', c: 'red', min: 2, s: 'Schnell antworten, schnell weitergeben',
+    how: 'Die Bombe springt von Handy zu Handy. Hast du sie, sag laut einen Begriff zur Kategorie und tipp auf Weitergeben. Bei wem sie hochgeht, der geht leer aus. Alle anderen bekommen 1 Punkt.',
+    init(g) { g.phase = 'tick'; g.d = { q: draw(g, 'bombe', C.BOMBE.length), x: pick(players()).pk, left: 25000 + rnd(35000) }; },
+    view(g) {
+      const h = `<p class="tag">Kategorie</p><h2 class="big">${C.BOMBE[g.d.q]}</h2>`;
+      if (g.phase === 'tick') return h + (g.d.x === net.pk && !ui.tv ? `<button class="bomb hot" data-a="pass"><b>Du hast die Bombe!</b><span>Begriff sagen, dann hier tippen</span></button>` : `<div class="bomb"><b>${esc(P(g.d.x).name)}</b><span>hat die Bombe</span></div>`) + ctl(btn('Abbrechen', 'home', '', 'ghost'));
+      return h + `<div class="reveal boom"><strong class="huge">Bumm!</strong>${who(P(g.d.x))}<p>Alle anderen bekommen 1 Punkt.</p></div>` + again();
+    } },
+  rad: { n: 'Das Chaos-Rad', c: 'yellow', min: 2, s: 'Einer wird gezogen und muss liefern',
+    how: 'Das Rad zieht eine Person und eine Aufgabe. Danach stimmen die anderen ab, ob sie bestanden hat: 3 Punkte.',
+    init(g) { const last = g.d.x, p = players(); g.phase = 'do'; g.d = { q: draw(g, 'rad', C.RAD.length), x: pick(p.filter(y => y.pk !== last)).pk }; },
+    view(g) {
+      const x = P(g.d.x);
+      if (ui.spin === g.r) return `<h2 class="big">Und es trifft …</h2><div class="spin" id="spin"></div>`;
+      const h = `${who(x)}<h2 class="big task">${C.RAD[g.d.q]}</h2>`;
+      if (g.phase === 'do') return h + (ui.tv ? '' : g.d.x === net.pk ? '<p class="mine">Du bist dran. Los!</p>' : `<div class="duel"><button data-a="ans" data-v="1" class="${mine() == 1 ? 'on' : ''}">Bestanden</button><button data-a="ans" data-v="0" class="${mine() === '0' ? 'on' : ''}">Durchgefallen</button></div>`) + waiting(audience(g.d.x)) + ctl(btn('Urteil verkünden', 'step', '', 'main'));
+      return h + `<div class="reveal"><strong class="mid">${g.d.ok ? 'Bestanden!' : 'Durchgefallen!'}</strong><p>${g.d.ok ? '3 Punkte.' : 'Keine Punkte, aber Respekt.'}</p></div>` + again('Nochmal drehen');
+    },
+    step(g, a) { const v = Object.entries(a).filter(([k]) => k !== g.d.x).map(([, v]) => +v); g.d.ok = v.length > 0 && v.reduce((x, y) => x + y, 0) * 2 >= v.length; if (g.d.ok) add(g, g.d.x, 3); g.phase = 'res'; } },
+  reaktion: { n: 'Blitzfinger', c: 'blue', min: 2, s: 'Wer tippt am schnellsten?',
+    how: 'Tippe auf Start und warte. Sobald der Bildschirm gelb wird, tipp so schnell du kannst. Zu früh heißt raus. Die ersten drei bekommen 3, 2 und 1 Punkt.',
+    init(g) { g.phase = 'run'; g.d = {}; },
+    view(g) {
+      if (g.phase === 'run') { const m = mine(), s = ui.react?.r === g.r ? ui.react.s : 'idle'; return (ui.tv ? '<h2 class="big">Finger bereit?</h2>' : m !== undefined ? `<div class="flash done"><b>${m >= 9999 ? 'Zu früh!' : m + ' ms'}</b><span>Warte auf die anderen</span></div>` : `<button class="flash ${s}" data-a="flash"><b>${{ idle: 'Start', wait: 'Warte auf Gelb …', go: 'JETZT!' }[s]}</b></button>`) + waiting() + ctl(btn('Auswerten', 'step', '', 'main')); }
+      return `<h2 class="big">Die schnellsten Finger</h2><ol class="rank">${g.d.l.map(([p, ms]) => `<li>${who(P(p))}<b>${ms >= 9999 ? 'zu früh' : ms + ' ms'}</b></li>`).join('')}</ol>` + again();
+    },
+    step(g, a) { g.d.l = Object.entries(a).sort((x, y) => x[1] - y[1]); g.d.l.filter(x => x[1] < 9999).slice(0, 3).forEach(([p], i) => add(g, p, 3 - i)); g.phase = 'res'; } },
+  finale: { n: 'Mitternacht', c: 'pink', min: 1, s: 'Countdown, Siegerehrung, Feuerwerk',
+    how: 'Startet am besten kurz vor zwölf: alle Handys zählen gemeinsam runter. Danach kommt die Siegerehrung.',
+    init(g) { g.phase = 'count'; g.d = {}; },
+    view(g) {
+      if (g.phase === 'count') return `<div class="clock" data-clock></div>` + ctl(btn('Siegerehrung', 'step', '', 'main'), btn('Zurück zu den Spielen', 'home', '', 'ghost'));
+      const r = ranked().slice(0, 3); return `<h2 class="big">Die Silvester-Champions</h2><div class="podium">${[1, 0, 2].map(i => r[i] ? `<div class="p${i + 1}"><i>${esc(r[i].face)}</i><b>${esc(r[i].name)}</b><span>${r[i].pts} Punkte</span><em>${i + 1}</em></div>` : '').join('')}</div>` + ctl(btn('Zurück zu den Spielen', 'home', '', 'main'));
+    },
+    step(g) { g.phase = 'win'; } }
+};
+const drv = (g, l) => ui.tv ? '' : (g.d.x === net.pk || isHost()) ? `<div class="ctl">${btn(l, 'step', '', 'main')}</div>` : `<p class="lead">${esc(P(g.d.x).name)} blättert selbst weiter. <button class="link" data-a="takeover">Übernehmen</button></p>`;
+const ranked = () => players().map(p => ({ ...p, pts: score(p.pk) })).sort((a, b) => b.pts - a.pts);
+
+/* ---------- Missionen ---------- */
+const mText = m => esc(C.MISSIONEN[m.i].replace('{X}', m.x ? P(m.x).name : 'jemanden'));
+function drawMission(m) {
+  const usedAll = everyone().flatMap(p => (p.missions || []).map(y => y.i)), own = (m.missions || []).map(y => y.i), others = players().filter(p => p.pk !== net.pk);
+  let pool = C.MISSIONEN.map((t, i) => i).filter(i => !own.includes(i) && (others.length || !C.MISSIONEN[i].includes('{X}')));
+  const fresh = pool.filter(i => !usedAll.includes(i)); if (fresh.length) pool = fresh; if (!pool.length) return;
+  const i = pick(pool); m.missions.push({ i, s: 'open', ...(C.MISSIONEN[i].includes('{X}') ? { x: pick(others).pk } : {}) });
+}
+function missionView() {
+  const m = me(), open = m.missions.find(x => x.s === 'open'), g = G(), swaps = m.missions.filter(x => x.s === 'swap').length;
+  const log = players().flatMap(p => p.missions.filter(x => x.s !== 'swap' && (x.s !== 'open' || g.reveal)).map(x => ({ p, x }))).sort((a, b) => (b.x.t || 0) - (a.x.t || 0));
+  return `<h1>Deine Geheimmission</h1>` + (open ? hold(`<p class="mt">${mText(open)}</p>`) + `<div class="ctl">${btn('Geschafft! +3', 'mdone', '', 'main')}${btn('Ich wurde erwischt', 'mcaught', '', '')}${swaps < 2 ? btn(`Andere Mission (noch ${2 - swaps}×)`, 'mswap', '', 'ghost') : ''}</div><p class="note">Merkt jemand, dass du gerade eine Mission machst, und spricht dich drauf an, bekommt diese Person 2 Punkte.</p>` : `<p class="note">Du hast gerade keine offene Mission.</p>${btn('Neue Mission ziehen', 'mnew', '', 'main')}`)
+    + `<h2>Aufgedeckt</h2>` + (log.length ? `<ul class="log">${log.map(({ p, x }) => `<li>${who(p)}<p>${mText(x)}</p><small class="${x.s}">${{ done: 'Geschafft', caught: 'Erwischt von ' + esc(P(x.by).name), open: 'Nicht geschafft' }[x.s]}</small></li>`).join('')}</ul>` : '<p class="note">Noch hat keiner eine Mission erledigt. Seid misstrauisch.</p>')
+    + (g.reveal ? '' : btn('Alle Missionen aufdecken', 'sheet', 'reveal', 'ghost'));
+}
+
+/* ---------- Seiten ---------- */
+const link = () => location.origin + location.pathname + '#' + ui.code;
+function qr() { const q = qrcode(0, 'M'); q.addData(link()); q.make(); return `<div class="qr">${q.createSvgTag({ cellSize: 4, margin: 2, scalable: true })}</div>`; }
+const logo = `<div class="logo"><span>Die große</span><b>Silvester-<br>Show</b></div>`;
+function sheet() {
+  const s = ui.sheet; if (!s) return ''; let b = '';
+  if (GAMES[s]) { const x = GAMES[s], few = players().length < x.min; b = `<h2>${x.n}</h2><p>${x.how}</p>${few ? `<p class="note">Dafür braucht ihr mindestens ${x.min} Leute.</p>` : btn('Für alle starten', 'start', s, 'main')}`; }
+  if (s === 'invite') b = `<h2>Freunde reinholen</h2><p>QR-Code scannen oder Link schicken. Partycode: <b>${ui.code}</b></p>${qr()}${btn('Link teilen', 'share', '', 'main')}`;
+  if (s === 'tv') b = `<h2>Auf den Fernseher</h2><p>Öffne am Laptop diese Adresse und schließ ihn an den Fernseher an:</p><p class="url">${esc(link())}-TV</p>${btn('Dieses Gerät als Fernseher nutzen', 'gotv', '', 'main')}`;
+  if (s === 'reveal') b = `<h2>Alle Missionen aufdecken?</h2><p>Dann sehen alle auch die offenen Missionen. Das ist fürs Finale gedacht.</p>${btn('Ja, aufdecken', 'reveal', '', 'main')}`;
+  if (s === 'caught') b = `<h2>Wer hat dich erwischt?</h2><div class="grid">${players().filter(p => p.pk !== net.pk).map(p => `<button class="pickp" data-a="caughtby" data-v="${p.pk}"><i>${esc(p.face)}</i>${esc(p.name)}</button>`).join('')}</div>`;
+  if (s.startsWith('kick:')) { const p = P(s.slice(5)); b = `<h2>${esc(p.name)} entfernen?</h2><p>Zum Beispiel, wenn sich jemand doppelt angemeldet hat.</p>${btn('Entfernen', 'kick', s.slice(5), 'main')}`; }
+  return `<div class="back" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true">${b}${btn('Schließen', 'close', '', 'ghost')}</div>`;
+}
+function home() {
+  return `<h1>Was spielen wir?</h1><div class="cards">${Object.entries(GAMES).map(([k, x]) => `<button class="card ${x.c}" data-a="sheet" data-v="${k}"><b>${x.n}</b><span>${x.s}</span></button>`).join('')}</div><div class="ctl">${btn('Freunde reinholen', 'sheet', 'invite')}${btn('Auf den Fernseher', 'sheet', 'tv')}</div>`;
+}
+const rankView = () => `<h1>Rangliste</h1><ol class="rank">${ranked().map(p => `<li>${who(p, p.pk === net.pk ? '<small>du</small>' : '')}<b>${p.pts}</b>${p.pk !== net.pk ? `<button class="x" data-a="sheet" data-v="kick:${p.pk}" aria-label="${esc(p.name)} entfernen">×</button>` : ''}</li>`).join('')}</ol><p class="note">Missionen zählen mit: geschafft 3 Punkte, jemanden erwischt 2 Punkte.</p>${btn('Abmelden', 'logout', '', 'ghost')}`;
+function page() {
+  const g = G(), run = g.game !== 'home' && GAMES[g.game];
+  if (ui.screen === 'start') return `<main class="start">${logo}<div class="panel"><h2>Party beitreten</h2><input data-d="code" maxlength="9" autocapitalize="characters" autocomplete="off" placeholder="Partycode" aria-label="Partycode" value="${esc(ui.draft.code || '')}">${ui.err ? `<p class="err">${ui.err}</p>` : ''}${btn('Beitreten', 'join', '', 'main')}<hr>${btn('Neue Party starten', 'create', '', 'ghost')}</div></main>`;
+  if (ui.screen === 'load') return `<main class="start">${logo}<p class="lead">Verbinde …</p></main>`;
+  if (ui.screen === 'login') return `<main class="start">${logo}<div class="panel"><h2>Wer bist du?</h2><div class="faces" role="group" aria-label="Figur wählen">${FACES.map(f => `<button data-a="face" data-v="${f}" class="${ui.avatar === f ? 'on' : ''}" aria-pressed="${ui.avatar === f}">${f}</button>`).join('')}</div><input data-d="name" maxlength="14" autocomplete="off" placeholder="Dein Name" aria-label="Dein Name" value="${esc(ui.draft.name || '')}"><input data-d="pin" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Vier Ziffern ausdenken" aria-label="Vierstellige PIN ausdenken" value="${esc(ui.draft.pin || '')}"><p class="note">Mit Name und Ziffern kommst du auch auf einem anderen Handy wieder rein.</p>${ui.err ? `<p class="err">${ui.err}</p>` : ''}${btn(ui.busy ? 'Moment …' : 'Rein da!', 'login', '', 'main')}</div></main>`;
+  if (ui.tv) return `<main class="tv ${run ? run.c : ''}">${run ? `<header><b>${run.n}</b><span data-mini></span></header><section class="stage">${run.view(g)}</section>` : `<header><b>Silvester-Show</b><span data-mini></span></header><section class="lobby"><div>${logo}<p>Mitmachen: scannen oder <b>${ui.code}</b> eingeben</p>${qr()}</div><ol class="rank">${ranked().map(p => `<li>${who(p)}<b>${p.pts}</b></li>`).join('') || '<li>Noch keiner da</li>'}</ol></section>`}</main>`;
+  if (g.kicked.includes(net.pk)) return `<main class="start">${logo}<div class="panel"><h2>Du bist gerade raus</h2>${btn('Wieder mitspielen', 'back', '', 'main')}</div></main>`;
+  const t = ui.tab, body = t === 'mission' ? missionView() : t === 'rang' ? rankView() : run ? run.view(g) : home();
+  const tab = (k, l, n = '') => `<button data-a="tab" data-v="${k}" class="${t === k ? 'on' : ''}" ${t === k ? 'aria-current="page"' : ''}>${l}${n}</button>`;
+  return `<header class="top"><b>${t === 'spiele' && run ? run.n : 'Silvester-Show'}</b><span class="${net.online ? '' : 'off'}">${net.online ? '<span data-mini></span>' : 'Verbinde …'}</span></header><main class="${t === 'spiele' && run ? 'stage ' + run.c : ''}">${body}</main><nav>${tab('spiele', run ? 'Läuft gerade' : 'Spiele')}${tab('mission', 'Mission')}${tab('rang', 'Rangliste')}</nav>${sheet()}`;
+}
+
+let lastHtml = '', queued = false, holding = false;
+function render() { if (!queued) { queued = true; setTimeout(paint, 30); } }
+function paint() {
+  queued = false; if (holding) return; const g = G();
+  if (ui.screen === 'app' && g.r !== ui.lastR) { if (ui.lastR !== null || g.game !== 'home') { ui.tab = 'spiele'; ui.sheet = null; if (g.game !== 'home') navigator.vibrate?.(80); if (g.game === 'rad' && g.phase === 'do') startSpin(g); } ui.lastR = g.r; ui.react = null; ui.draft.w = ui.draft.b = ''; }
+  const h = page(); if (h === lastHtml) return; lastHtml = h;
+  const f = document.activeElement?.dataset?.d, pos = document.activeElement?.selectionStart, sc = document.scrollingElement.scrollTop, k = ui.screen + ui.tab + key(g);
+  app.innerHTML = h;
+  if (f) { const e = app.querySelector(`[data-d="${f}"]`); if (e) { e.value = ui.draft[f] || ''; e.focus({ preventScroll: true }); try { e.setSelectionRange(pos, pos); } catch {} } }
+  document.scrollingElement.scrollTop = k === ui.view ? sc : 0; ui.view = k; tickClock(); effects(g);
+}
+net.onchange = render;
+
+/* ---------- Effekte: Ton, Bombe, Rad, Feuerwerk ---------- */
+let ac; const beep = (f = 880, d = .06, type = 'square', v = .12) => { try { ac ||= new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); const o = ac.createOscillator(), n = ac.createGain(); o.type = type; o.frequency.setValueAtTime(f, ac.currentTime); if (type === 'sawtooth') o.frequency.exponentialRampToValueAtTime(30, ac.currentTime + d); n.gain.setValueAtTime(v, ac.currentTime); n.gain.exponentialRampToValueAtTime(.001, ac.currentTime + d); o.connect(n).connect(ac.destination); o.start(); o.stop(ac.currentTime + d); } catch {} };
+let bomb = null, fxKey = '';
+function effects(g) {
+  const mineB = g.game === 'bombe' && g.phase === 'tick' && g.d.x === net.pk && !ui.tv;
+  if (mineB && bomb?.rev !== g.rev) { clearTimeout(bomb?.t); bomb = { rev: g.rev, t0: Date.now(), left: g.d.left }; navigator.vibrate?.(120); const tick = () => { const l = bomb.left - (Date.now() - bomb.t0); if (l <= 0) { bomb = null; setG(x => { if (x.game !== 'bombe' || x.phase !== 'tick') return false; x.phase = 'boom'; players().forEach(p => p.pk !== x.d.x && add(x, p.pk, 1)); }); return; } beep(700); bomb.t = setTimeout(tick, Math.min(l, 180 + l / 45)); }; tick(); }
+  if (!mineB && bomb) { clearTimeout(bomb.t); bomb = null; }
+  const k = g.r + g.phase; if (k !== fxKey) { const first = !fxKey; fxKey = k; if (first) return; if (g.phase === 'boom') { beep(300, .9, 'sawtooth', .4); navigator.vibrate?.([200, 60, 400]); } if (g.phase === 'win') fireworks(12000); }
+}
+function startSpin(g) { ui.spin = g.r; const names = players(); let n = 0; const go = () => { const e = $('#spin'); if (e) e.textContent = names[n % names.length].face + ' ' + names[n % names.length].name; beep(500 + n * 12, .04); if (n++ < 20) setTimeout(go, 50 + n * 9); else { ui.spin = null; render(); } }; setTimeout(go, 80); }
+const cv = $('#fx'), cx = cv.getContext('2d'); let sparks = [], until = 0, raf = 0;
+function fireworks(ms) { if (matchMedia('(prefers-reduced-motion:reduce)').matches) return; until = Date.now() + ms; cv.width = innerWidth; cv.height = innerHeight; if (!raf) raf = requestAnimationFrame(fly); }
+function fly() {
+  cx.clearRect(0, 0, cv.width, cv.height);
+  if (Date.now() < until && Math.random() < .07) { const x = Math.random() * cv.width, y = cv.height * (.1 + Math.random() * .45), c = pick(['#ffc21a', '#ff5a4f', '#ff9ec2', '#5fe0d0', '#fff3dc']); for (let i = 0; i < 46; i++) { const a = i / 46 * 6.28, s = 2 + Math.random() * 3.5; sparks.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, l: 1, c }); } }
+  sparks = sparks.filter(p => p.l > 0); for (const p of sparks) { p.x += p.vx; p.y += p.vy; p.vy += .05; p.vx *= .985; p.l -= .014; cx.globalAlpha = Math.max(0, p.l); cx.fillStyle = p.c; cx.beginPath(); cx.arc(p.x, p.y, 2.6, 0, 7); cx.fill(); } cx.globalAlpha = 1;
+  raf = sparks.length || Date.now() < until ? requestAnimationFrame(fly) : 0;
+}
+const target = () => { const n = new Date(); return n.getMonth() === 0 && n.getDate() < 3 ? null : new Date(n.getFullYear() + 1, 0, 1); };
+let hadTarget = target() !== null;
+function tickClock() {
+  const t = target(); let s = '', big = '';
+  if (!t) { s = 'Frohes neues Jahr!'; big = `<b>${new Date().getFullYear()}</b><span>Frohes neues Jahr!</span>`; if (hadTarget) { hadTarget = false; fireworks(45000); beep(1046, .8, 'triangle', .3); navigator.vibrate?.([300, 100, 300, 100, 600]); } }
+  else { const d = Math.max(0, Math.ceil((t - Date.now()) / 1000)), p = x => String(x).padStart(2, '0'); s = `${p(Math.floor(d / 3600))}:${p(Math.floor(d / 60) % 60)}:${p(d % 60)}`; big = d <= 60 ? `<b class="last">${d}</b>` : `<span>Noch</span><b>${s}</b>`; if (d <= 10 && G().game === 'finale') beep(660, .12); }
+  document.querySelectorAll('[data-mini]').forEach(e => e.textContent = t ? 'noch ' + s : s); document.querySelectorAll('[data-clock]').forEach(e => { if (e.innerHTML !== big) e.innerHTML = big; });
+}
+setInterval(tickClock, 1000);
+let tt; function toast(m) { const e = $('#toast'); e.textContent = m; e.className = 'on'; clearTimeout(tt); tt = setTimeout(() => e.className = '', 2600); }
+
+/* ---------- Aktionen ---------- */
+const newCode = () => Array.from(crypto.getRandomValues(new Uint32Array(8)), x => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[x % 31]).join('');
+const clean = s => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+async function enter(code, tv) {
+  ui.code = code; ui.tv = tv; ui.err = ''; ui.screen = 'load'; render(); history.replaceState(null, '', '#' + code + (tv ? '-TV' : ''));
+  await openGroup(code); await net.ready;
+  if (tv) { setUser(guest()); ui.screen = 'app'; ui.lastR = G().r; return render(); }
+  const s = ls.get('show:' + code);
+  if (s) { setUser({ sk: Uint8Array.from(s.sk), pk: s.pk }); if (me()) { ui.screen = 'app'; return render(); } if (s.p) { ui.screen = 'app'; await put('p', s.p); return render(); } }
+  ui.avatar = pick(FACES); ui.screen = 'login'; render();
+}
+
+const A = {
+  create() { enter(newCode(), false); },
+  join() { const c = clean(ui.draft.code); if (c.length !== 8) { ui.err = 'Der Code hat acht Zeichen.'; return; } enter(c, false); },
+  face(v) { ui.avatar = v; },
+  async login() {
+    const name = (ui.draft.name || '').trim(), pin = ui.draft.pin || ''; if (ui.busy) return;
+    if (name.length < 2) return void (ui.err = 'Gib deinen Namen ein, mindestens zwei Buchstaben.'); if (!/^\d{4}$/.test(pin)) return void (ui.err = 'Denk dir genau vier Ziffern aus.');
+    ui.busy = true; ui.err = ''; render(); beep(660, .05); const u = await deriveUser(name, pin); ui.busy = false;
+    const same = everyone().find(p => p.name.toLowerCase() === name.toLowerCase());
+    if (same && same.pk !== u.pk) { ui.err = `${esc(name)} gibt es hier schon. Falls du das bist, stimmen die Ziffern nicht. Sonst nimm einen Spitznamen.`; return render(); }
+    setUser(u); const fresh = !me(); if (fresh) { const m = { name, face: ui.avatar, missions: [] }; drawMission(m); await put('p', m); }
+    ls.set('show:' + ui.code, { sk: [...u.sk], pk: u.pk, p: me() }); ui.screen = 'app'; ui.tab = fresh ? 'mission' : 'spiele'; ui.lastR = fresh ? G().r : null; render();
+  },
+  logout() { try { localStorage.removeItem('show:' + ui.code); } catch {} location.reload(); },
+  tab(v) { ui.tab = v; ui.sheet = null; }, sheet(v) { ui.sheet = v; }, close() { ui.sheet = null; },
+  start(k) { ui.sheet = null; setG(g => { g.game = k; g.host = net.pk; g.r = Date.now().toString(36) + rnd(999); GAMES[k].init(g); }); },
+  next() { setG(g => { if (g.phase === 'vote') return false; g.host = net.pk; g.r = Date.now().toString(36) + rnd(999); GAMES[g.game].init(g); }); },
+  home() { setG(g => { g.game = 'home'; g.phase = ''; g.d = {}; g.r = Date.now().toString(36); }); },
+  step() { const a = answers(); setG(g => GAMES[g.game]?.step?.(g, a)); },
+  takeover() { setG(g => { g.host = net.pk; }); },
+  speaker(v) { setG(g => { if (g.phase !== 'pick') return false; g.d = { x: v || pick(players()).pk, q: draw(g, 'vortrag', C.VORTRAG.length), f: [] }; for (let i = 0; i < 5; i++) g.d.f.push(draw(g, 'folien', C.FOLIEN.length)); g.d.f.push(-1 - rnd(C.SCHLUSS.length)); g.phase = 'title'; }); },
+  ans(v) { answer(v); beep(520, .04); },
+  send(id) { const t = (ui.draft[id] || '').trim(); if (!t) return toast('Schreib erst etwas rein.'); ui.draft[id] = ''; answer(t); },
+  pass() { const b = bomb; if (!b) return; setG(g => { if (g.phase !== 'tick' || g.d.x !== net.pk) return false; g.d.left = Math.max(1, b.left - (Date.now() - b.t0)); const o = players().filter(p => p.pk !== net.pk); g.d.x = pick(o).pk; }); },
+  flash() {
+    const r = G().r, s = ui.react?.r === r ? ui.react : null;
+    if (!s) { const z = ui.react = { r, s: 'wait' }; z.t = setTimeout(() => { z.s = 'go'; paint(); requestAnimationFrame(() => z.t0 = performance.now()); }, 1500 + rnd(3500)); }
+    else if (s.s === 'wait') { clearTimeout(s.t); s.s = 'done'; answer(9999); } else if (s.s === 'go') { s.s = 'done'; answer(Math.max(1, Math.round(performance.now() - (s.t0 || performance.now())))); }
+  },
+  mdone() { setMe(m => { const x = m.missions.find(y => y.s === 'open'); x.s = 'done'; x.t = Date.now(); drawMission(m); }); toast('Stark! 3 Punkte. Die nächste Mission liegt bereit.'); fireworks(2500); },
+  mcaught() { ui.sheet = 'caught'; },
+  caughtby(v) { ui.sheet = null; setMe(m => { const x = m.missions.find(y => y.s === 'open'); x.s = 'caught'; x.by = v; x.t = Date.now(); drawMission(m); }); toast('Erwischt! Neue Mission, neues Glück.'); },
+  mswap() { setMe(m => { m.missions.find(y => y.s === 'open').s = 'swap'; drawMission(m); }); toast('Neue Mission liegt bereit.'); },
+  mnew() { setMe(drawMission); },
+  reveal() { ui.sheet = null; setG(g => { g.reveal = true; }); },
+  kick(v) { ui.sheet = null; setG(g => { g.kicked.push(v); }); }, back() { setG(g => { g.kicked = g.kicked.filter(x => x !== net.pk); }); },
+  async share() { const d = { title: 'Silvester-Show', text: 'Komm in unsere Silvester-Show:', url: link() }; try { if (navigator.share) await navigator.share(d); else { await navigator.clipboard.writeText(d.url); toast('Link kopiert'); } } catch {} },
+  gotv() { location.hash = ui.code + '-TV'; location.reload(); }
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled || b.dataset.a === 'flash') return; A[b.dataset.a](b.dataset.v); render(); });
+document.addEventListener('pointerdown', e => {
+  if (e.target.closest('[data-a=flash]')) { e.preventDefault(); A.flash(); render(); }
+  const h = e.target.closest('[data-hold]'); if (h) { holding = true; h.classList.add('open'); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet) { ui.sheet = null; render(); } if ((e.key === ' ' || e.key === 'Enter') && e.target.matches?.('[data-hold]')) { e.preventDefault(); e.target.classList.toggle('open'); } if (e.key === 'Enter' && e.target.matches?.('.panel input')) (ui.screen === 'login' ? A.login() : A.join(), render()); });
+const release = () => { if (holding) { holding = false; document.querySelectorAll('.hold.open').forEach(x => x.classList.remove('open')); render(); } };
+['pointerup', 'pointercancel', 'blur'].forEach(t => addEventListener(t, release));
+document.addEventListener('contextmenu', e => { if (e.target.closest('[data-hold]')) e.preventDefault(); });
+document.addEventListener('input', e => { const d = e.target.dataset?.d; if (d) ui.draft[d] = e.target.value; });
+addEventListener('hashchange', () => { if (location.hash.slice(1) !== ui.code + (ui.tv ? '-TV' : '')) location.reload(); });
+window.__show = { G, players, net, ui, me };
+const [c0, tv0] = location.hash.slice(1).split('-'); if (clean(c0).length === 8) enter(clean(c0), tv0 === 'TV'); else paint();

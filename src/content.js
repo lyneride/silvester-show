@@ -1,12 +1,12 @@
 // Alle Texte der Spiele. {X} wird durch einen zufälligen Mitspieler ersetzt.
 // Große Missionen für den ganzen Abend: [Etappen, Text]
 export const MISSIONEN = [
-  [5, 'Erfinde einen Cousin namens Detlef und bau ihn über den Abend in fünf Geschichten ein. Jede muss absurder sein als die davor.'],
+  [5, 'Bring über den Abend fünf verschiedene Leute dazu, dir von ihrem schönsten Moment 2026 zu erzählen.'],
   [4, 'Erfinde einen Handschlag und mach ihn zur Tradition. Am Ende müssen vier Leute ihn mit dir gemacht haben.'],
   [4, 'Erfinde ein neues Wort und benutz es, bis es sich durchsetzt. Viermal muss es jemand anderes von sich aus sagen.'],
   [6, 'Bau heimlich ein Museum: Sammle über den Abend sechs Gegenstände aus der Wohnung an einem Platz und gib kurz vor Mitternacht eine Führung. Danach kommt alles zurück.'],
   [6, 'Schick einen Löffel auf Weltreise. Er muss über den Abend an sechs Orten auftauchen, an denen er nichts zu suchen hat.'],
-  [5, 'Überzeuge die Runde, dass heute noch ein geheimnisvoller Gast kommt. Streu über den Abend fünf Hinweise.'],
+  [5, 'Versteck über den Abend fünf kleine nette Zettel so, dass andere sie zufällig finden. Zum Beispiel im Schuh oder unter dem Glas.'],
   [6, 'Führ eine geheime Chronik: Schreib über den Abend sechs Zitate aus der Runde mit und lies sie kurz vor Mitternacht feierlich vor.'],
   [5, 'Mach über den Abend fünf Selfies mit {X}, jedes an einem anderen Ort. Erklär nie, warum.'],
   [5, 'Werde zum heimlichen Assistenten von {X}. Erledige über den Abend fünf Dinge, um die dich keiner gebeten hat.'],
@@ -21,7 +21,7 @@ export const MISSIONEN = [
   [5, 'Werde zum Experten für {X}: Finde über den Abend fünf Dinge heraus, die du noch nicht wusstest, und halte am Ende eine kurze Lobrede.'],
   [4, 'Verpass {X} einen netten neuen Spitznamen. Viermal muss ihn jemand anderes benutzen.'],
   [5, 'Sammle über den Abend Kleidung und Accessoires von anderen, bis du fünf fremde Teile gleichzeitig trägst.'],
-  [4, 'Bau dir einen Ruf auf: Deute ein erfundenes Talent an, bis dich über den Abend viermal jemand darauf anspricht.'],
+  [4, 'Lern über den Abend von vier verschiedenen Leuten etwas Neues, zum Beispiel einen Trick, ein Wort oder einen Tanzschritt, und führ am Ende alles vor.'],
   [6, 'Dreh einen Kurzfilm: Überrede Leute über den Abend zu sechs kleinen Szenen und zeig das Ergebnis nach Mitternacht.'],
   [4, 'Mach einen Gegenstand zum Partygast. Gib ihm einen Namen, stell ihn vier Leuten vor und sorg dafür, dass er überall dabei ist.'],
   [5, 'Verleih über den Abend fünf handgeschriebene Urkunden für Leistungen, die eigentlich keine sind.'],

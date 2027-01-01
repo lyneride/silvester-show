@@ -4,11 +4,16 @@
   "type": "module",
   "scripts": {
     "build:neu": "esbuild neu/src/app.js --bundle --minify --format=iife --target=es2020 --outfile=neu/app.js && cd neu && node ../stamp.js",
-    "build": "esbuild src/app.js --bundle --minify --format=iife --target=es2020 --outfile=app.js && node stamp.js"
+    "build": "esbuild src/app.js --bundle --minify --format=iife --target=es2020 --outfile=app.js && node stamp.js",
+    "build:camissio": "node camissio/build.mjs"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^6.0.3",
+    "@fontsource-variable/nunito-sans": "^6.0.2",
     "@fontsource/bagel-fat-one": "^6.0.1",
+    "@fontsource/bebas-neue": "^6.0.1",
+    "@fontsource/permanent-marker": "^6.0.0",
+    "canvas-confetti": "^1.9.4",
     "esbuild": "^0.28.2",
     "nostr-tools": "^2.27.0",
     "qrcode-generator": "^2.0.4"

@@ -226,3 +226,4 @@ h1{letter-spacing:.05em}.fuell{flex:1;min-height:0}@media (max-height:720px){.fu
 .mi2 b{white-space:nowrap}
 .karte.schief.nk{padding-top:34px}
 @media (max-width:379px){.mi2 b{font-size:16px}}
+.ka.brettsp{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;gap:0;grid-column:span 2;min-height:150px;padding:78px 14px 12px;text-decoration:none;color:var(--ink);background:linear-gradient(transparent 46%,#f6dd5b 46%),url(campwoche/kachel.webp) 50% 0/auto 60% repeat-x}

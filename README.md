@@ -16,3 +16,10 @@ Eigene Gruppen statt einer festen Party. Arbeitstitel „Bunte Runde“, steht e
 - Bauen: `npm run build:neu`.
 
 Vor dem öffentlichen Start: Impressum und Datenschutz ausfüllen und prüfen lassen, eigener Server in der EU statt der öffentlichen Relays (`RELAYS` in `neu/src/net.js`), `noindex` aus `neu/index.html` nehmen.
+
+## Die Campwoche (Ordner `camissio/campwoche/`)
+
+Brettspiel für Camissio-Mitarbeiter: allein mit Computer, an einem Gerät oder online per Link und QR-Code.
+
+- Spielregeln: `regeln.js`, Karten und Orte: `daten.js`, Oberfläche: `spiel.js`, Klänge und Effekte: `fx.js`, Verbindung: `src/netz.js`.
+- Bauen: `npm run build:campwoche`.
